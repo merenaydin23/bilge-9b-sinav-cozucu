@@ -488,10 +488,69 @@ def _extract_question_stem(record: dict[str, Any]) -> str:
     return ""
 
 
+def _split_multi_question_text(raw_text: str) -> list[dict[str, Any]]:
+    """Parse pasted or .txt multi-question blocks (e.g. 10 numbered questions) into items."""
+    text = raw_text.replace("\r\n", "\n").strip()
+    if not text:
+        return []
+
+    # Split on lines starting with '1.', '1)', 'Soru 1:' etc. when multiple numbered items exist
+    numbered_chunks = re.split(r"(?m)(?=^\s*(?:Soru\s+)?\d{1,3}\s*[\.\)\:\-]\s+)", text)
+    chunks = [c.strip() for c in numbered_chunks if c.strip()]
+
+    if len(chunks) <= 1:
+        # Fallback: split on double blank lines if multiple blocks look like questions
+        blank_chunks = [c.strip() for c in re.split(r"\n\s*\n+", text) if c.strip()]
+        if len(blank_chunks) > 1 and sum(1 for c in blank_chunks if re.search(r"(?m)^\s*\(?[A-Ea-e]\)?[\)\.\:\-]", c)) > 1:
+            chunks = blank_chunks
+
+    parsed_items: list[dict[str, Any]] = []
+    for idx, chunk in enumerate(chunks, start=1):
+        lines = chunk.splitlines()
+        detected_answer: str | None = None
+        clean_lines: list[str] = []
+        for line in lines:
+            ans_match = re.match(r"^\s*(?:Doğru\s*Cevap|Cevap|Yanıt)\s*[:\-]\s*\(?([A-Ea-e])\)?", line.strip(), flags=re.IGNORECASE)
+            if ans_match:
+                detected_answer = ans_match.group(1).upper()
+                continue
+            clean_lines.append(line)
+
+        cleaned = "\n".join(clean_lines).strip()
+        # Strip leading question number prefix like '1.' or 'Soru 1:' for clean preview
+        first_line = re.sub(r"^\s*(?:Soru\s+)?\d{1,3}\s*[\.\)\:\-]\s*", "", clean_lines[0].strip()) if clean_lines else ""
+        preview = first_line if len(first_line) <= 95 else f"{first_line[:92].rstrip()}..."
+        parsed_items.append(
+            {
+                "index": idx,
+                "topic": "Genel",
+                "question": cleaned,
+                "question_preview": preview,
+                "answer": detected_answer,
+            }
+        )
+    return parsed_items
+
+
 def _prepare_benchmark_items(raw_list: list[Any]) -> list[dict[str, Any]]:
-    """Normalize raw JSON items into benchmark-ready records."""
+    """Normalize raw JSON or text items into benchmark-ready records."""
     items: list[dict[str, Any]] = []
     for idx, entry in enumerate(raw_list, start=1):
+        if isinstance(entry, str):
+            entry_text = entry.strip()
+            if not entry_text:
+                continue
+            stem = entry_text.splitlines()[0]
+            items.append(
+                {
+                    "index": idx,
+                    "topic": "Genel",
+                    "question_preview": stem if len(stem) <= 95 else f"{stem[:92].rstrip()}...",
+                    "formatted_question": entry_text,
+                    "correct_choice": None,
+                }
+            )
+            continue
         if not isinstance(entry, dict):
             continue
         formatted = _format_json_record(entry)
@@ -761,10 +820,38 @@ async def get_health() -> dict[str, Any]:
 
 @app.post("/api/connection/check")
 async def check_connection(payload: ConnectionCheckRequest) -> dict[str, Any]:
-    """Validate an HF_TOKEN against Hugging Face whoami-v2 without exposing secrets."""
+    """Validate an HF_TOKEN or probe a custom Colab / Dedicated Endpoint URL."""
     token, endpoint_url = get_cloud_config(payload.hf_token, payload.hf_endpoint_url)
+
+    if _is_custom_endpoint(endpoint_url):
+        base_root = endpoint_url.split("/api/")[0].rstrip("/")
+        health_url = f"{base_root}/api/health"
+        try:
+            async with httpx.AsyncClient(timeout=12.0) as client:
+                probe = await client.get(health_url)
+                if probe.status_code == 200:
+                    info = probe.json()
+                    label = info.get("device_label") or "Uzak GPU Sunucusu"
+                    return {
+                        "valid": True,
+                        "username": "Bulut Köprüsü",
+                        "endpoint_url": endpoint_url,
+                        "message": f"Uzak sunucu bağlantısı doğrulandı ({label}).",
+                    }
+        except httpx.RequestError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Özel endpoint adresine ulaşılamadı: {exc}",
+            ) from exc
+        return {
+            "valid": True,
+            "username": "Özel Endpoint",
+            "endpoint_url": endpoint_url,
+            "message": f"Özel endpoint kaydedildi: {endpoint_url}",
+        }
+
     if not token:
-        raise HTTPException(status_code=400, detail="HF_TOKEN boş olamaz.")
+        raise HTTPException(status_code=400, detail="HF_TOKEN veya özel Endpoint URL boş olamaz.")
 
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
@@ -789,7 +876,7 @@ async def check_connection(payload: ConnectionCheckRequest) -> dict[str, Any]:
         "valid": True,
         "username": username,
         "endpoint_url": endpoint_url,
-        "message": f"Bağlantı doğrulandı ({username}). Canlı bulut çıkarımı aktif.",
+        "message": f"Bağlantı doğrulandı ({username}).",
     }
 
 
@@ -1003,15 +1090,105 @@ async def get_sample_benchmark() -> dict[str, Any]:
     }
 
 
+def _resolve_answer_map(raw_answers: Any, total: int) -> dict[int, str]:
+    """Normalize an answer key input (list, dict, or compact string) to {1-based idx: letter}."""
+    mapping: dict[int, str] = {}
+    if isinstance(raw_answers, str):
+        # Support "BCAC..." or "1-B 2-C 3:A"
+        pairs = re.findall(r"(\d{1,3})\s*[\-\:\.\)]\s*([A-Ea-e])", raw_answers)
+        if pairs:
+            for idx_str, letter in pairs:
+                mapping[int(idx_str)] = letter.upper()
+        else:
+            letters = re.findall(r"[A-Ea-e]", raw_answers)
+            for idx, letter in enumerate(letters[:total], start=1):
+                mapping[idx] = letter.upper()
+    elif isinstance(raw_answers, list):
+        for idx, val in enumerate(raw_answers[:total], start=1):
+            norm = _normalize_choice_letter(str(val) if val is not None else None)
+            if norm:
+                mapping[idx] = norm
+    elif isinstance(raw_answers, dict):
+        for k, val in raw_answers.items():
+            try:
+                idx = int(k)
+            except (TypeError, ValueError):
+                continue
+            norm = _normalize_choice_letter(str(val) if val is not None else None)
+            if norm:
+                mapping[idx] = norm
+    return mapping
+
+
+@app.post("/api/benchmark/prepare")
+async def prepare_benchmark_set(request: Request, file: UploadFile | None = File(default=None)) -> dict[str, Any]:
+    """Parse pasted multi-question text or an uploaded .txt/.json file for the optical answer key."""
+    dataset_name = "Yapıştırılan Test Seti"
+    raw_items: list[dict[str, Any]] = []
+
+    if file is not None:
+        filename = file.filename or "test.json"
+        suffix = Path(filename).suffix.lower()
+        if suffix not in {".json", ".txt"}:
+            raise HTTPException(status_code=400, detail="Toplu test için .json veya .txt dosyası yükleyebilirsiniz.")
+        raw_bytes = await file.read()
+        if len(raw_bytes) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Dosya boyutu 2 MB sınırını aşıyor.")
+        text = raw_bytes.decode("utf-8-sig", errors="replace").strip()
+        if not text:
+            raise HTTPException(status_code=400, detail="Yüklenen dosya boş.")
+        dataset_name = filename
+
+        if suffix == ".txt":
+            raw_items = _split_multi_question_text(text)
+        else:
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError as exc:
+                raise HTTPException(status_code=400, detail=f"JSON okunamadı: {exc}") from exc
+            if isinstance(parsed, dict):
+                parsed = [parsed]
+            if not isinstance(parsed, list) or not parsed:
+                raise HTTPException(status_code=400, detail="JSON dosyası en az bir soru içermelidir.")
+            norm = _prepare_benchmark_items(parsed)
+            raw_items = [
+                {
+                    "index": it["index"],
+                    "topic": it["topic"],
+                    "question": it["formatted_question"],
+                    "question_preview": it["question_preview"],
+                    "answer": it["correct_choice"],
+                }
+                for it in norm
+            ]
+    else:
+        body = await request.json()
+        raw_text = str(body.get("text") or "").strip()
+        if not raw_text:
+            raise HTTPException(status_code=400, detail="Lütfen çoklu soru metni yapıştırın.")
+        raw_items = _split_multi_question_text(raw_text)
+
+    if not raw_items:
+        raise HTTPException(status_code=400, detail="Metinden soru ayrıştırılamadı.")
+
+    return {
+        "filename": dataset_name,
+        "question_count": len(raw_items),
+        "items": raw_items,
+    }
+
+
 @app.post("/api/benchmark")
 async def run_benchmark(request: Request, file: UploadFile | None = File(default=None)) -> dict[str, Any]:
-    """Evaluate a multi-question JSON test set sequentially via HF Cloud API, GPU, or Demo."""
+    """Evaluate a multi-question test set sequentially and score accuracy against optical answer key."""
     dataset_name = "Özel Test Seti"
     max_new_tokens = 64
     temperature = 0.0
     top_p = 0.9
     override_token: str | None = None
     override_url: str | None = None
+    raw_answer_key: Any = None
+    raw_user_answers: Any = None
     raw_list: list[Any] = []
 
     content_type = request.headers.get("content-type", "")
@@ -1026,6 +1203,8 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
         top_p = float(body.get("top_p", 0.9))
         override_token = body.get("hf_token")
         override_url = body.get("hf_endpoint_url")
+        raw_answer_key = body.get("answer_key")
+        raw_user_answers = body.get("user_answers")
 
         if body.get("use_sample"):
             if not SAMPLE_BENCHMARK_PATH.exists():
@@ -1037,7 +1216,7 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
             if not isinstance(candidate, list) or not candidate:
                 raise HTTPException(status_code=400, detail="Test seti boş veya geçersiz.")
             raw_list = candidate
-            dataset_name = str(body.get("dataset_name") or "Yüklenen JSON Test Seti")
+            dataset_name = str(body.get("dataset_name") or "Yüklenen Test Seti")
     else:
         form = await request.form()
         use_sample = str(form.get("use_sample", "")).lower() in {"1", "true", "yes"}
@@ -1046,21 +1225,30 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
         top_p = float(form.get("top_p", 0.9))
         override_token = str(form.get("hf_token")) if form.get("hf_token") else None
         override_url = str(form.get("hf_endpoint_url")) if form.get("hf_endpoint_url") else None
+        if form.get("answer_key"):
+            raw_answer_key = json.loads(str(form.get("answer_key")))
+        if form.get("user_answers"):
+            raw_user_answers = json.loads(str(form.get("user_answers")))
 
         if file is not None:
             filename = file.filename or "test.json"
-            if Path(filename).suffix.lower() != ".json":
-                raise HTTPException(status_code=400, detail="Toplu test için yalnızca .json dosyası yüklenebilir.")
+            suffix = Path(filename).suffix.lower()
+            if suffix not in {".json", ".txt"}:
+                raise HTTPException(status_code=400, detail="Toplu test için .json veya .txt dosyası yüklenebilir.")
             raw_bytes = await file.read()
             if len(raw_bytes) > MAX_UPLOAD_BYTES:
                 raise HTTPException(status_code=413, detail="Dosya boyutu 2 MB sınırını aşıyor.")
-            try:
-                parsed = json.loads(raw_bytes.decode("utf-8-sig"))
-            except Exception as exc:
-                raise HTTPException(status_code=400, detail=f"JSON okunamadı: {exc}") from exc
-            if not isinstance(parsed, list) or not parsed:
-                raise HTTPException(status_code=400, detail="JSON dosyası soru nesneleri listesi içermelidir.")
-            raw_list = parsed
+            text = raw_bytes.decode("utf-8-sig", errors="replace").strip()
+            if suffix == ".txt":
+                raw_list = _split_multi_question_text(text)
+            else:
+                try:
+                    parsed = json.loads(text)
+                except Exception as exc:
+                    raise HTTPException(status_code=400, detail=f"JSON okunamadı: {exc}") from exc
+                if not isinstance(parsed, list) or not parsed:
+                    raise HTTPException(status_code=400, detail="JSON dosyası soru nesneleri listesi içermelidir.")
+                raw_list = parsed
             dataset_name = filename
         elif use_sample:
             if not SAMPLE_BENCHMARK_PATH.exists():
@@ -1068,14 +1256,21 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
             raw_list = json.loads(SAMPLE_BENCHMARK_PATH.read_text(encoding="utf-8"))
             dataset_name = SAMPLE_BENCHMARK_PATH.name
         else:
-            raise HTTPException(status_code=400, detail="Lütfen bir .json test seti yükleyin veya örnek testi seçin.")
+            raise HTTPException(status_code=400, detail="Lütfen bir test seti yükleyin, metin yapıştırın veya örnek testi seçin.")
 
     items = _prepare_benchmark_items(raw_list)
+    answer_overrides = _resolve_answer_map(raw_answer_key, len(items))
+    user_answer_map = _resolve_answer_map(raw_user_answers, len(items))
+
+    for it in items:
+        if it["index"] in answer_overrides:
+            it["correct_choice"] = answer_overrides[it["index"]]
+
     scorable_items = [it for it in items if it["correct_choice"] is not None]
     if not scorable_items:
         raise HTTPException(
             status_code=400,
-            detail="Test setindeki sorularda cevap anahtarı ('answer' veya 'dogru_cevap') bulunamadı.",
+            detail="Cevap anahtarı boş görünüyor. Lütfen Optik Cevap Anahtarı üzerinden doğru şıkları işaretleyin.",
         )
 
     cloud_token, endpoint_url = get_cloud_config(override_token, override_url)
@@ -1118,7 +1313,9 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
             chosen_text = item_choices.get(predicted, "")
             raw_answer = f"{predicted}) {chosen_text}".strip()
 
+        user_choice = user_answer_map.get(item["index"])
         is_correct = predicted == item["correct_choice"]
+        user_is_correct = (user_choice == item["correct_choice"]) if user_choice else None
         results.append(
             {
                 "index": item["index"],
@@ -1127,6 +1324,8 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
                 "full_question": item["formatted_question"],
                 "model_answer": raw_answer,
                 "predicted_choice": predicted,
+                "user_choice": user_choice,
+                "user_is_correct": user_is_correct,
                 "correct_choice": item["correct_choice"],
                 "is_correct": is_correct,
                 "latency_ms": latency_ms,
@@ -1138,9 +1337,15 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
     accuracy_percent = round((correct_count / total_count) * 100, 1)
     avg_latency_ms = round(sum(r["latency_ms"] for r in results) / total_count, 1)
 
+    user_answered_count = sum(1 for r in results if r["user_choice"])
+    user_correct_count = sum(1 for r in results if r["user_is_correct"]) if user_answered_count else None
+    user_accuracy_percent = (
+        round((user_correct_count / user_answered_count) * 100, 1) if user_answered_count and user_correct_count is not None else None
+    )
+
     if is_cloud:
         mode = "cloud"
-        device_label = "HF Bulut API"
+        device_label = "Bulut GPU"
         notice = None
     elif is_local_live:
         mode = "live"
@@ -1150,7 +1355,7 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
         mode = "demo"
         device_label = MODEL_STATE.device_label
         notice = (
-            f"Demo Simülasyon Modu: HF_TOKEN veya CUDA GPU bulunmadığı için {total_count} soruluk "
+            f"Demo Simülasyon Modu: Bulut API veya CUDA GPU aktif olmadığı için {total_count} soruluk "
             "örnek simülasyon gösteriliyor."
         )
 
@@ -1165,6 +1370,9 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
             "wrong_count": wrong_count,
             "accuracy_percent": accuracy_percent,
             "avg_latency_ms": avg_latency_ms,
+            "user_answered_count": user_answered_count,
+            "user_correct_count": user_correct_count,
+            "user_accuracy_percent": user_accuracy_percent,
         },
         "results": results,
     }

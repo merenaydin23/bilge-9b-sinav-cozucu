@@ -1,19 +1,22 @@
 (() => {
+  const LETTERS = ["A", "B", "C", "D", "E"];
+
   // Tabs
   const tabBtns = document.querySelectorAll(".tab-btn");
   const tabPanels = document.querySelectorAll(".tab-panel");
 
-  // Shared Status
+  // Status & API Modal
   const runtimePill = document.getElementById("runtime-pill");
   const runtimePillText = document.getElementById("runtime-pill-text");
-
-  // API Modal
   const openApiModalBtn = document.getElementById("open-api-modal-btn");
   const closeApiModalBtn = document.getElementById("close-api-modal-btn");
   const apiModalBackdrop = document.getElementById("api-modal-backdrop");
   const apiEnvNote = document.getElementById("api-env-note");
+  const apiStatusMode = document.getElementById("api-status-mode");
   const hfTokenInput = document.getElementById("hf-token-input");
   const hfEndpointInput = document.getElementById("hf-endpoint-input");
+  const toggleTokenVisBtn = document.getElementById("toggle-token-vis-btn");
+  const presetCards = document.querySelectorAll(".preset-card");
   const apiModalMsg = document.getElementById("api-modal-msg");
   const saveApiBtn = document.getElementById("save-api-btn");
   const saveApiText = document.getElementById("save-api-text");
@@ -44,6 +47,9 @@
   const topPSlider = document.getElementById("top-p");
   const topPVal = document.getElementById("top-p-val");
 
+  const userChoicePills = document.getElementById("user-choice-pills");
+  const correctChoicePills = document.getElementById("correct-choice-pills");
+
   const resultEmpty = document.getElementById("result-empty");
   const resultContent = document.getElementById("result-content");
   const resultModeBadge = document.getElementById("result-mode-badge");
@@ -56,23 +62,38 @@
   const choicesPreview = document.getElementById("choices-preview");
   const promptPreview = document.getElementById("prompt-preview");
   const examplesGrid = document.getElementById("examples-grid");
-  const userChoicePills = document.getElementById("user-choice-pills");
-  const correctChoicePills = document.getElementById("correct-choice-pills");
 
-  // Benchmark Tab
+  // Benchmark & Optical Tab
+  const sourceTabBtns = document.querySelectorAll(".source-tab-btn");
+  const benchSourceFile = document.getElementById("bench-source-file");
+  const benchSourcePaste = document.getElementById("bench-source-paste");
   const benchDropzone = document.getElementById("bench-dropzone");
   const benchFileInput = document.getElementById("bench-file-input");
   const benchFileLabel = document.getElementById("bench-file-label");
   const loadSampleBtn = document.getElementById("load-sample-btn");
+  const benchPasteInput = document.getElementById("bench-paste-input");
+  const parsePasteBtn = document.getElementById("parse-paste-btn");
+  const benchStatusBar = document.getElementById("bench-status-bar");
+  const benchStatusText = document.getElementById("bench-status-text");
+
+  const opticalCard = document.getElementById("optical-card");
+  const opticalSubtitle = document.getElementById("optical-subtitle");
+  const optModeBtns = document.querySelectorAll(".opt-mode-btn");
+  const quickKeyInput = document.getElementById("quick-key-input");
+  const applyQuickKeyBtn = document.getElementById("apply-quick-key-btn");
+  const clearOpticalBtn = document.getElementById("clear-optical-btn");
+  const opticalCountPill = document.getElementById("optical-count-pill");
+  const opticalGrid = document.getElementById("optical-grid");
+
   const runBenchBtn = document.getElementById("run-bench-btn");
   const benchBtnText = document.getElementById("bench-btn-text");
   const benchSpinner = document.getElementById("bench-spinner");
-  const benchStatusBar = document.getElementById("bench-status-bar");
-  const benchStatusText = document.getElementById("bench-status-text");
   const benchEmpty = document.getElementById("bench-empty");
   const benchResults = document.getElementById("bench-results");
+  const userVsModelBar = document.getElementById("user-vs-model-bar");
   const benchNotice = document.getElementById("bench-notice");
   const benchDatasetTitle = document.getElementById("bench-dataset-title");
+  const thUserChoice = document.getElementById("th-user-choice");
   const benchTableBody = document.getElementById("bench-table-body");
   const filterBtns = document.querySelectorAll(".filter-btn");
 
@@ -88,6 +109,77 @@
   let uploadedIndex = 0;
   let selectedUserChoice = null;
   let selectedCorrectChoice = null;
+
+  let benchItems = [];
+  let benchDatasetName = "Özel Test Seti";
+  let opticalMode = "truth"; // "truth" | "user"
+  let answerKeyMap = {}; // { 1: "B", ... }
+  let userAnswerMap = {}; // { 1: "A", ... }
+  let lastBenchmarkRows = [];
+  let currentFilter = "all";
+
+  let serverHealth = {
+    has_env_token: false,
+    is_ready: false,
+    device_label: "CPU • Demo Modu",
+    effective_endpoint_url: "",
+  };
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function getStoredCloudConfig() {
+    return {
+      token: (sessionStorage.getItem("bilge_hf_token") || "").trim(),
+      endpointUrl: (sessionStorage.getItem("bilge_hf_endpoint_url") || "").trim(),
+    };
+  }
+
+  function refreshRuntimePill() {
+    const { token, endpointUrl } = getStoredCloudConfig();
+    if (token || endpointUrl) {
+      const label = endpointUrl && !token ? "Bulut Endpoint • Aktif" : "HF Bulut API • Aktif";
+      runtimePillText.textContent = label;
+      runtimePill.classList.remove("status-pill--demo");
+      runtimePill.classList.add("status-pill--live");
+      apiStatusMode.textContent = endpointUrl ? `${label} (${endpointUrl})` : label;
+      return;
+    }
+    runtimePillText.textContent = serverHealth.device_label;
+    runtimePill.classList.toggle("status-pill--live", Boolean(serverHealth.is_ready));
+    runtimePill.classList.toggle("status-pill--demo", !serverHealth.is_ready);
+    apiStatusMode.textContent = serverHealth.is_ready
+      ? `${serverHealth.device_label}`
+      : `${serverHealth.device_label} — Canlı çıkarım için Colab köprüsü veya Endpoint girin`;
+  }
+
+  // Tab switching
+  tabBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.tab;
+      tabBtns.forEach((b) => {
+        const active = b.dataset.tab === target;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-selected", String(active));
+      });
+      tabPanels.forEach((p) => p.classList.toggle("active", p.id === `tab-${target}`));
+    });
+  });
+
+  // Benchmark Source switching
+  sourceTabBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const src = btn.dataset.source;
+      sourceTabBtns.forEach((b) => b.classList.toggle("active", b.dataset.source === src));
+      benchSourceFile.classList.toggle("hidden", src !== "file");
+      benchSourcePaste.classList.toggle("hidden", src !== "paste");
+    });
+  });
 
   function setLetterPill(container, letter) {
     container.querySelectorAll(".letter-btn").forEach((b) => {
@@ -109,68 +201,15 @@
     });
   });
 
-  let benchmarkSource = null; // { type: "sample" } | { type: "file", file: File }
-  let lastBenchmarkRows = [];
-  let currentFilter = "all";
-  let serverHealth = { has_env_token: false, is_ready: false, device_label: "CPU • Demo Modu" };
-
-  function getStoredCloudConfig() {
-    return {
-      token: (sessionStorage.getItem("bilge_hf_token") || "").trim(),
-      endpointUrl: (sessionStorage.getItem("bilge_hf_endpoint_url") || "").trim(),
-    };
-  }
-
-  function refreshRuntimePill() {
-    const { token, endpointUrl } = getStoredCloudConfig();
-    if (token || endpointUrl) {
-      runtimePillText.textContent = endpointUrl && !token ? "Bulut Endpoint • Aktif" : "HF Bulut API • Aktif";
-      runtimePill.classList.remove("status-pill--demo");
-      runtimePill.classList.add("status-pill--live");
-      return;
-    }
-    runtimePillText.textContent = serverHealth.device_label;
-    runtimePill.classList.toggle("status-pill--live", Boolean(serverHealth.is_ready));
-    runtimePill.classList.toggle("status-pill--demo", !serverHealth.is_ready);
-  }
-
-  function escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
-
-  // Tab switching
-  tabBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const target = btn.dataset.tab;
-      tabBtns.forEach((b) => {
-        const active = b.dataset.tab === target;
-        b.classList.toggle("active", active);
-        b.setAttribute("aria-selected", String(active));
-      });
-      tabPanels.forEach((p) => {
-        p.classList.toggle("active", p.id === `tab-${target}`);
-      });
-    });
-  });
-
   async function loadHealth() {
     try {
       const res = await fetch("/api/health");
       if (!res.ok) throw new Error();
       const data = await res.json();
       serverHealth = data;
-      if (data.has_env_token) {
-        apiEnvNote.textContent = "Sunucudaki (.env) HF_TOKEN otomatik algılandı. İsterseniz buradan geçersiz kılabilirsiniz.";
-      } else {
-        apiEnvNote.textContent = "Yerel GPU olmadan canlı model çalıştırmak için Hugging Face API anahtarınızı girin.";
-      }
-      if (!hfEndpointInput.value && data.default_endpoint_url) {
-        hfEndpointInput.placeholder = data.default_endpoint_url;
-      }
+      apiEnvNote.textContent = data.has_env_token
+        ? "Sunucuda (.env) HF_TOKEN algılandı. İsterseniz buradan Colab veya özel Endpoint URL tanımlayabilirsiniz."
+        : "Yerel GPU olmadan gerçek modeli çalıştırmak için Colab köprüsü veya özel Endpoint bağlayın.";
       refreshRuntimePill();
     } catch (_err) {
       runtimePillText.textContent = "Bağlantı Yok";
@@ -285,7 +324,7 @@
       const isLive = data.mode === "live" || data.mode === "cloud";
       resultModeBadge.textContent =
         data.mode === "cloud"
-          ? "HF Bulut API"
+          ? "Bulut API"
           : data.mode === "live"
             ? `Canlı (${data.backend})`
             : "Demo Önizleme";
@@ -390,6 +429,7 @@
       resultEmpty.classList.add("hidden");
       resultContent.classList.remove("hidden");
       predictedBox.classList.add("hidden");
+      comparisonCard.classList.add("hidden");
       choicesPreview.classList.add("hidden");
       resultNotice.classList.add("hidden");
       answerText.textContent = `Hata: ${err.message}`;
@@ -400,7 +440,106 @@
     }
   }
 
-  // Benchmark functions
+  // Optical Answer Key & Benchmark Functions
+  function loadItemsIntoOpticalForm(items, datasetName) {
+    benchItems = items;
+    benchDatasetName = datasetName;
+    answerKeyMap = {};
+    userAnswerMap = {};
+
+    items.forEach((item, i) => {
+      const idx = item.index || i + 1;
+      if (item.answer && LETTERS.includes(String(item.answer).toUpperCase())) {
+        answerKeyMap[idx] = String(item.answer).toUpperCase();
+      }
+    });
+
+    opticalCard.classList.remove("hidden");
+    renderOpticalGrid();
+  }
+
+  function renderOpticalGrid() {
+    const activeMap = opticalMode === "truth" ? answerKeyMap : userAnswerMap;
+    const total = benchItems.length;
+    const filledCount = Object.keys(activeMap).length;
+    const truthFilled = Object.keys(answerKeyMap).length;
+
+    opticalCountPill.textContent =
+      opticalMode === "truth"
+        ? `${truthFilled} / ${total} Anahtar`
+        : `${filledCount} / ${total} Senin Şıkkın`;
+
+    opticalSubtitle.textContent =
+      opticalMode === "truth"
+        ? "Doğru cevap anahtarını işaretleyin (veya yukarıdan BCAC... şeklinde toplu girin)."
+        : "İsteğe bağlı: Kendi işaretlediğiniz şıkları girip modelle karşılaştırın.";
+
+    opticalGrid.innerHTML = "";
+    benchItems.forEach((item, i) => {
+      const idx = item.index || i + 1;
+      const selected = activeMap[idx] || null;
+      const cell = document.createElement("div");
+      cell.className = "optical-item";
+      cell.title = item.question_preview || item.question || `Soru ${idx}`;
+
+      const numSpan = document.createElement("span");
+      numSpan.className = "optical-num";
+      numSpan.textContent = String(idx).padStart(2, "0");
+
+      const bubbles = document.createElement("div");
+      bubbles.className = "optical-bubbles";
+
+      LETTERS.forEach((letter) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "opt-bubble";
+        if (selected === letter) {
+          b.classList.add(opticalMode === "truth" ? "selected-truth" : "selected-user");
+        }
+        b.textContent = letter;
+        b.addEventListener("click", () => {
+          if (activeMap[idx] === letter) {
+            delete activeMap[idx];
+          } else {
+            activeMap[idx] = letter;
+          }
+          renderOpticalGrid();
+        });
+        bubbles.appendChild(b);
+      });
+
+      cell.appendChild(numSpan);
+      cell.appendChild(bubbles);
+      opticalGrid.appendChild(cell);
+    });
+
+    runBenchBtn.disabled = truthFilled === 0;
+  }
+
+  function applyQuickKeyString() {
+    const raw = quickKeyInput.value.trim();
+    if (!raw || benchItems.length === 0) return;
+
+    const targetMap = opticalMode === "truth" ? answerKeyMap : userAnswerMap;
+    const pairMatches = [...raw.matchAll(/(\d{1,3})\s*[\-\:\.\)]\s*([A-Ea-e])/g)];
+
+    if (pairMatches.length > 0) {
+      pairMatches.forEach((m) => {
+        const idx = Number(m[1]);
+        if (idx >= 1 && idx <= benchItems.length) {
+          targetMap[idx] = m[2].toUpperCase();
+        }
+      });
+    } else {
+      const letters = raw.toUpperCase().match(/[A-E]/g) || [];
+      letters.slice(0, benchItems.length).forEach((letter, i) => {
+        const idx = benchItems[i].index || i + 1;
+        targetMap[idx] = letter;
+      });
+    }
+    renderOpticalGrid();
+  }
+
   async function loadSampleBenchmark() {
     loadSampleBtn.disabled = true;
     try {
@@ -408,11 +547,19 @@
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Örnek test yüklenemedi.");
 
-      benchmarkSource = { type: "sample" };
+      const normalized = (data.items || []).map((item, i) => ({
+        index: item.id || i + 1,
+        topic: item.topic || "Tarih",
+        question: item.question,
+        choices: item.choices,
+        question_preview: item.question,
+        answer: item.answer,
+      }));
+
+      loadItemsIntoOpticalForm(normalized, data.filename);
       benchFileLabel.innerHTML = `Seçili: <strong>${escapeHtml(data.filename)}</strong>`;
-      benchStatusText.textContent = `${data.title} (${data.question_count} soru) teste hazır.`;
+      benchStatusText.textContent = `${data.title} (${data.question_count} soru) ve cevap anahtarı optik forma yüklendi.`;
       benchStatusBar.classList.remove("hidden");
-      runBenchBtn.disabled = false;
     } catch (err) {
       benchStatusBar.classList.remove("hidden");
       benchStatusText.textContent = `Hata: ${err.message}`;
@@ -421,17 +568,58 @@
     }
   }
 
-  function selectBenchmarkFile(file) {
+  async function prepareBenchmarkFromFile(file) {
     if (!file) return;
-    benchmarkSource = { type: "file", file };
-    benchFileLabel.innerHTML = `Seçili: <strong>${escapeHtml(file.name)}</strong>`;
-    benchStatusText.textContent = `${file.name} seçildi. Başlatmak için "Testi Başlat" butonuna basın.`;
+    const formData = new FormData();
+    formData.append("file", file);
+
     benchStatusBar.classList.remove("hidden");
-    runBenchBtn.disabled = false;
+    benchStatusText.textContent = `${file.name} ayrıştırılıyor...`;
+
+    try {
+      const res = await fetch("/api/benchmark/prepare", { method: "POST", body: formData });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Dosya ayrıştırılamadı.");
+
+      loadItemsIntoOpticalForm(data.items, data.filename);
+      benchFileLabel.innerHTML = `Seçili: <strong>${escapeHtml(data.filename)}</strong>`;
+      benchStatusText.textContent = `${data.filename} içinden ${data.question_count} soru optik forma aktarıldı.`;
+    } catch (err) {
+      benchStatusText.textContent = `Hata: ${err.message}`;
+    }
+  }
+
+  async function prepareBenchmarkFromPaste() {
+    const rawText = benchPasteInput.value.trim();
+    if (!rawText) {
+      benchPasteInput.focus();
+      return;
+    }
+
+    parsePasteBtn.disabled = true;
+    benchStatusBar.classList.remove("hidden");
+    benchStatusText.textContent = "Sorular ayrıştırılıyor...";
+
+    try {
+      const res = await fetch("/api/benchmark/prepare", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: rawText }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Sorular ayrıştırılamadı.");
+
+      loadItemsIntoOpticalForm(data.items, `${data.question_count} Soruluk Özel Test`);
+      benchStatusText.textContent = `${data.question_count} soru ayrıştırıldı. Aşağıdaki Optik Cevap Anahtarından doğru şıkları girip testi başlatın.`;
+    } catch (err) {
+      benchStatusText.textContent = `Hata: ${err.message}`;
+    } finally {
+      parsePasteBtn.disabled = false;
+    }
   }
 
   async function runBenchmark() {
-    if (!benchmarkSource) return;
+    if (!benchItems.length) return;
 
     runBenchBtn.disabled = true;
     loadSampleBtn.disabled = true;
@@ -440,27 +628,20 @@
 
     try {
       const cloud = getStoredCloudConfig();
-      let res;
-      if (benchmarkSource.type === "sample") {
-        res = await fetch("/api/benchmark", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            use_sample: true,
-            max_new_tokens: 64,
-            temperature: 0.0,
-            hf_token: cloud.token || null,
-            hf_endpoint_url: cloud.endpointUrl || null,
-          }),
-        });
-      } else {
-        const formData = new FormData();
-        formData.append("file", benchmarkSource.file);
-        if (cloud.token) formData.append("hf_token", cloud.token);
-        if (cloud.endpointUrl) formData.append("hf_endpoint_url", cloud.endpointUrl);
-        res = await fetch("/api/benchmark", { method: "POST", body: formData });
-      }
-
+      const res = await fetch("/api/benchmark", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          dataset_name: benchDatasetName,
+          items: benchItems,
+          answer_key: answerKeyMap,
+          user_answers: Object.keys(userAnswerMap).length ? userAnswerMap : null,
+          max_new_tokens: 64,
+          temperature: 0.0,
+          hf_token: cloud.token || null,
+          hf_endpoint_url: cloud.endpointUrl || null,
+        }),
+      });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Benchmark başarısız oldu.");
 
@@ -469,9 +650,9 @@
       benchStatusBar.classList.remove("hidden");
       benchStatusText.textContent = `Hata: ${err.message}`;
     } finally {
-      runBenchBtn.disabled = false;
+      runBenchBtn.disabled = Object.keys(answerKeyMap).length === 0;
       loadSampleBtn.disabled = false;
-      benchBtnText.textContent = "Testi Başlat";
+      benchBtnText.textContent = "Testi Başlat & Skorla";
       benchSpinner.classList.add("hidden");
     }
   }
@@ -488,6 +669,19 @@
     kpiWrong.textContent = String(s.wrong_count);
     kpiLatency.textContent = `${s.avg_latency_ms} ms`;
 
+    const hasUser = Boolean(s.user_answered_count && s.user_answered_count > 0);
+    thUserChoice.classList.toggle("hidden", !hasUser);
+
+    if (hasUser) {
+      userVsModelBar.innerHTML = `
+        <span>Senin Başarın: <strong>%${s.user_accuracy_percent}</strong> (${s.user_correct_count} / ${s.user_answered_count} Doğru)</span>
+        <span>Model Başarısı: <strong>%${s.accuracy_percent}</strong> (${s.correct_count} / ${s.total_questions} Doğru)</span>
+      `;
+      userVsModelBar.classList.remove("hidden");
+    } else {
+      userVsModelBar.classList.add("hidden");
+    }
+
     benchDatasetTitle.textContent = `${data.dataset_name} — Soru Bazlı Analiz`;
 
     if (data.notice) {
@@ -500,26 +694,37 @@
     lastBenchmarkRows = data.results || [];
     currentFilter = "all";
     filterBtns.forEach((b) => b.classList.toggle("active", b.dataset.filter === "all"));
-    renderBenchmarkTable();
+    renderBenchmarkTable(hasUser);
   }
 
-  function renderBenchmarkTable() {
+  function renderBenchmarkTable(hasUserArg) {
+    const hasUser =
+      typeof hasUserArg === "boolean"
+        ? hasUserArg
+        : lastBenchmarkRows.some((r) => Boolean(r.user_choice));
+
     const filtered = lastBenchmarkRows.filter((row) => {
       if (currentFilter === "correct") return row.is_correct;
       if (currentFilter === "wrong") return !row.is_correct;
       return true;
     });
 
+    const colCount = hasUser ? 9 : 8;
     benchTableBody.innerHTML = "";
     filtered.forEach((row) => {
       const tr = document.createElement("tr");
       const badgeClass = row.is_correct ? "status-badge--ok" : "status-badge--err";
       const badgeLabel = row.is_correct ? "Doğru" : "Yanlış";
+      const userCell = hasUser
+        ? `<td><span class="choice-chip choice-chip--user">${escapeHtml(row.user_choice || "-")}</span></td>`
+        : "";
+
       tr.innerHTML = `
         <td><strong>${row.index}</strong></td>
         <td>${escapeHtml(row.topic)}</td>
         <td>${escapeHtml(row.question_preview)}</td>
         <td><span class="choice-chip">${escapeHtml(row.predicted_choice)}</span></td>
+        ${userCell}
         <td><span class="choice-chip">${escapeHtml(row.correct_choice)}</span></td>
         <td>${row.latency_ms} ms</td>
         <td><span class="status-badge ${badgeClass}">${badgeLabel}</span></td>
@@ -529,14 +734,14 @@
       const detailTr = document.createElement("tr");
       detailTr.className = "bench-detail-row hidden";
       detailTr.innerHTML = `
-        <td colspan="8">
+        <td colspan="${colCount}">
           <div class="bench-detail-box">
             <div class="bench-detail-panel">
               <div class="bench-detail-title">Soru ve Seçenekler</div>
               <div>${escapeHtml(row.full_question || row.question_preview)}</div>
             </div>
             <div class="bench-detail-panel">
-              <div class="bench-detail-title">Modelin Ham Yanıtı vs Cevap Anahtarı (${escapeHtml(row.correct_choice)})</div>
+              <div class="bench-detail-title">Modelin Ham Yanıtı vs Anahtar (${escapeHtml(row.correct_choice)})</div>
               <div>${escapeHtml(row.model_answer || row.predicted_choice)}</div>
             </div>
           </div>
@@ -552,7 +757,7 @@
     });
   }
 
-  // Event bindings
+  // Event bindings — Single
   maxTokensSlider.addEventListener("input", () => (maxTokensVal.textContent = maxTokensSlider.value));
   tempSlider.addEventListener("input", () => (tempVal.textContent = Number(tempSlider.value).toFixed(2)));
   topPSlider.addEventListener("input", () => (topPVal.textContent = Number(topPSlider.value).toFixed(2)));
@@ -627,7 +832,7 @@
     } catch (_err) {}
   });
 
-  // Benchmark events
+  // Event bindings — Benchmark & Optical
   benchDropzone.addEventListener("click", () => benchFileInput.click());
   benchDropzone.addEventListener("dragover", (e) => {
     e.preventDefault();
@@ -637,17 +842,44 @@
   benchDropzone.addEventListener("drop", (e) => {
     e.preventDefault();
     benchDropzone.classList.remove("dragover");
-    if (e.dataTransfer?.files?.length) selectBenchmarkFile(e.dataTransfer.files[0]);
+    if (e.dataTransfer?.files?.length) prepareBenchmarkFromFile(e.dataTransfer.files[0]);
   });
   benchFileInput.addEventListener("change", () => {
     if (benchFileInput.files?.length) {
-      selectBenchmarkFile(benchFileInput.files[0]);
+      prepareBenchmarkFromFile(benchFileInput.files[0]);
       benchFileInput.value = "";
     }
   });
 
   loadSampleBtn.addEventListener("click", loadSampleBenchmark);
+  parsePasteBtn.addEventListener("click", prepareBenchmarkFromPaste);
   runBenchBtn.addEventListener("click", runBenchmark);
+
+  optModeBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      opticalMode = btn.dataset.optmode;
+      optModeBtns.forEach((b) => b.classList.toggle("active", b.dataset.optmode === opticalMode));
+      renderOpticalGrid();
+    });
+  });
+
+  applyQuickKeyBtn.addEventListener("click", applyQuickKeyString);
+  quickKeyInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      applyQuickKeyString();
+    }
+  });
+
+  clearOpticalBtn.addEventListener("click", () => {
+    if (opticalMode === "truth") {
+      answerKeyMap = {};
+    } else {
+      userAnswerMap = {};
+    }
+    quickKeyInput.value = "";
+    renderOpticalGrid();
+  });
 
   filterBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -663,8 +895,10 @@
     hfTokenInput.value = cloud.token;
     hfEndpointInput.value = cloud.endpointUrl;
     apiModalMsg.classList.add("hidden");
+    presetCards.forEach((c) => c.classList.remove("active"));
+    refreshRuntimePill();
     apiModalBackdrop.classList.remove("hidden");
-    hfTokenInput.focus();
+    hfEndpointInput.focus();
   }
 
   function closeApiModal() {
@@ -677,27 +911,47 @@
     if (e.target === apiModalBackdrop) closeApiModal();
   });
 
+  toggleTokenVisBtn.addEventListener("click", () => {
+    const isPass = hfTokenInput.type === "password";
+    hfTokenInput.type = isPass ? "text" : "password";
+    toggleTokenVisBtn.textContent = isPass ? "Gizle" : "Göster";
+  });
+
+  presetCards.forEach((card) => {
+    card.addEventListener("click", () => {
+      presetCards.forEach((c) => c.classList.remove("active"));
+      card.classList.add("active");
+      const preset = card.dataset.preset;
+      if (preset === "colab") {
+        hfTokenInput.value = "";
+        hfEndpointInput.placeholder = "https://....trycloudflare.com/api/inference";
+        hfEndpointInput.focus();
+      } else if (preset === "hf") {
+        hfEndpointInput.placeholder = "https://xxxxx.endpoints.huggingface.cloud";
+        hfTokenInput.focus();
+      } else if (preset === "demo") {
+        sessionStorage.removeItem("bilge_hf_token");
+        sessionStorage.removeItem("bilge_hf_endpoint_url");
+        hfTokenInput.value = "";
+        hfEndpointInput.value = "";
+        refreshRuntimePill();
+        apiModalMsg.textContent = "Demo Modu aktif edildi.";
+        apiModalMsg.classList.remove("hidden");
+      }
+    });
+  });
+
   saveApiBtn.addEventListener("click", async () => {
     const token = hfTokenInput.value.trim();
     const endpointUrl = hfEndpointInput.value.trim();
     if (!token && !endpointUrl) {
-      apiModalMsg.textContent = "Lütfen bir HF_TOKEN veya özel Endpoint URL girin.";
+      apiModalMsg.textContent = "Lütfen bir Colab / Endpoint URL veya HF_TOKEN girin.";
       apiModalMsg.classList.remove("hidden");
-      return;
-    }
-
-    if (!token && endpointUrl) {
-      sessionStorage.removeItem("bilge_hf_token");
-      sessionStorage.setItem("bilge_hf_endpoint_url", endpointUrl);
-      refreshRuntimePill();
-      apiModalMsg.textContent = "Özel Bulut Endpoint URL kaydedildi. Canlı mod aktif.";
-      apiModalMsg.classList.remove("hidden");
-      setTimeout(closeApiModal, 800);
       return;
     }
 
     saveApiBtn.disabled = true;
-    saveApiText.textContent = "Doğrulanıyor...";
+    saveApiText.textContent = "Test Ediliyor...";
     saveApiSpinner.classList.remove("hidden");
     apiModalMsg.classList.add("hidden");
 
@@ -705,12 +959,16 @@
       const res = await fetch("/api/connection/check", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ hf_token: token, hf_endpoint_url: endpointUrl || null }),
+        body: JSON.stringify({ hf_token: token || null, hf_endpoint_url: endpointUrl || null }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Token doğrulanamadı.");
+      if (!res.ok) throw new Error(data.detail || "Bağlantı doğrulanamadı.");
 
-      sessionStorage.setItem("bilge_hf_token", token);
+      if (token) {
+        sessionStorage.setItem("bilge_hf_token", token);
+      } else {
+        sessionStorage.removeItem("bilge_hf_token");
+      }
       if (endpointUrl) {
         sessionStorage.setItem("bilge_hf_endpoint_url", endpointUrl);
       } else {
@@ -725,7 +983,7 @@
       apiModalMsg.classList.remove("hidden");
     } finally {
       saveApiBtn.disabled = false;
-      saveApiText.textContent = "Doğrula ve Bağlan";
+      saveApiText.textContent = "Test Et ve Bağlan";
       saveApiSpinner.classList.add("hidden");
     }
   });
@@ -736,7 +994,7 @@
     hfTokenInput.value = "";
     hfEndpointInput.value = "";
     refreshRuntimePill();
-    apiModalMsg.textContent = "Tarayıcı token'ı temizlendi.";
+    apiModalMsg.textContent = "Demo Modu'na geçildi.";
     apiModalMsg.classList.remove("hidden");
   });
 
