@@ -68,8 +68,6 @@
   const benchUploadBtn = document.getElementById("bench-upload-btn");
   const benchFileInput = document.getElementById("bench-file-input");
   const benchFileBadge = document.getElementById("bench-file-badge");
-  const loadSampleBtn = document.getElementById("load-sample-btn");
-  const emptyLoadSampleBtn = document.getElementById("empty-load-sample-btn");
   const togglePasteBtn = document.getElementById("toggle-paste-btn");
   const closePasteBtn = document.getElementById("close-paste-btn");
   const benchPasteInput = document.getElementById("bench-paste-input");
@@ -499,35 +497,6 @@
     refreshLiveBenchmarkScores();
   }
 
-  async function loadSampleBenchmark() {
-    loadSampleBtn.disabled = true;
-    emptyLoadSampleBtn.disabled = true;
-    try {
-      const res = await fetch("/api/benchmark/sample");
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Örnek test yüklenemedi.");
-
-      const normalized = (data.items || []).map((item, i) => ({
-        index: item.id || i + 1,
-        topic: item.topic || "Tarih",
-        question: item.question,
-        choices: item.choices,
-        question_preview: item.question,
-        answer: item.answer,
-      }));
-
-      loadItemsIntoBenchPreview(normalized, data.filename);
-      benchStatusText.textContent = `${data.title} (${data.question_count} soru) yüklendi. Şimdi "Modeli Çalıştır" butonuna basın.`;
-      benchStatusBar.classList.remove("hidden");
-    } catch (err) {
-      benchStatusBar.classList.remove("hidden");
-      benchStatusText.textContent = `Hata: ${err.message}`;
-    } finally {
-      loadSampleBtn.disabled = false;
-      emptyLoadSampleBtn.disabled = false;
-    }
-  }
-
   async function prepareBenchmarkFromFile(file) {
     if (!file) return;
     const formData = new FormData();
@@ -581,7 +550,6 @@
     if (!benchItems.length) return;
 
     runBenchBtn.disabled = true;
-    loadSampleBtn.disabled = true;
     benchBtnText.textContent = "Model Çözüyor...";
     benchSpinner.classList.remove("hidden");
 
@@ -609,7 +577,6 @@
       benchStatusText.textContent = `Hata: ${err.message}`;
     } finally {
       runBenchBtn.disabled = benchItems.length === 0;
-      loadSampleBtn.disabled = false;
       benchBtnText.textContent = "Modeli Çalıştır";
       benchSpinner.classList.add("hidden");
     }
@@ -838,8 +805,6 @@
   });
   closePasteBtn.addEventListener("click", () => benchSourcePaste.classList.add("hidden"));
 
-  loadSampleBtn.addEventListener("click", loadSampleBenchmark);
-  emptyLoadSampleBtn.addEventListener("click", loadSampleBenchmark);
   parsePasteBtn.addEventListener("click", prepareBenchmarkFromPaste);
   runBenchBtn.addEventListener("click", runBenchmark);
 
