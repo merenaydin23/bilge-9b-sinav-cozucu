@@ -38,7 +38,7 @@ DEVELOPER_URL = "https://huggingface.co/EngineerEren"
 MODEL_URL = f"https://huggingface.co/{MODEL_ID}"
 BASE_MODEL_URL = f"https://huggingface.co/{BASE_MODEL_ID}"
 DATASET_URL = f"https://huggingface.co/datasets/{DATASET_ID}"
-DEFAULT_HF_ENDPOINT_URL = f"https://api-inference.huggingface.co/models/{MODEL_ID}"
+DEFAULT_HF_ENDPOINT_URL = f"https://router.huggingface.co/hf-inference/models/{MODEL_ID}"
 
 MAX_SEQ_LENGTH = 1024
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024
@@ -202,6 +202,13 @@ def get_cloud_config(
 
     env_url = os.getenv("HF_ENDPOINT_URL", "").strip()
     endpoint_url = (override_url or "").strip() or env_url or DEFAULT_HF_ENDPOINT_URL
+    # Transparently upgrade deprecated api-inference.huggingface.co URLs to router.huggingface.co
+    if endpoint_url.startswith("https://api-inference.huggingface.co/models/"):
+        endpoint_url = endpoint_url.replace(
+            "https://api-inference.huggingface.co/models/",
+            "https://router.huggingface.co/hf-inference/models/",
+            1,
+        )
     return token, endpoint_url
 
 
