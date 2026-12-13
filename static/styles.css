@@ -819,23 +819,74 @@ pre {
 .footer {
   border-top: 1px solid var(--border);
   background: #ffffff;
-  padding: 14px 0;
-  font-size: 0.82rem;
+  padding: 24px 0 18px 0;
+  margin-top: 12px;
+  font-size: 0.83rem;
   color: var(--text-muted);
 }
 
-.footer-inner {
+.footer-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  gap: 20px;
+  align-items: start;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.footer-col--right {
+  text-align: right;
+}
+
+.footer-heading {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--text-main);
+  margin-bottom: 10px;
+}
+
+.social-links,
+.model-links {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
   gap: 8px;
 }
 
-.footer-links {
+.footer-col--right .model-links {
+  justify-content: flex-end;
+}
+
+.social-pill,
+.model-link-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-main);
+  background: var(--bg-page);
+  border: 1px solid var(--border);
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.social-pill:hover,
+.model-link-pill:hover {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary-dark);
+  text-decoration: none;
+}
+
+.footer-bottom {
   display: flex;
   flex-wrap: wrap;
+  justify-content: space-between;
   gap: 8px;
+  padding-top: 12px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
 }
 
 /* API Bağlantı Ayarı Butonu ve Modalı */
@@ -951,8 +1002,17 @@ pre {
 }
 
 @media (max-width: 960px) {
-  .workspace-grid {
+  .workspace-grid,
+  .footer-grid {
     grid-template-columns: 1fr;
+  }
+
+  .footer-col--right {
+    text-align: left;
+  }
+
+  .footer-col--right .model-links {
+    justify-content: flex-start;
   }
 
   .kpi-grid {

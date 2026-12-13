@@ -56,7 +56,7 @@ This repository delivers a FastAPI REST backend and a bespoke HTML/CSS/JavaScrip
 
 1. **Clone the repository:**
    ```bash
-   git clone https://github.com/<your-username>/bilge-9b-sinav-cozucu.git
+   git clone https://github.com/merenaydin23/bilge-9b-sinav-cozucu.git
    cd bilge-9b-sinav-cozucu
    ```
 
@@ -119,7 +119,7 @@ Bu depo, TÜBİTAK BİLGEM tarafından geliştirilen **`BILGEM-AI/Bilge-9B-base`
 
 1. **Depoyu klonlayın:**
    ```bash
-   git clone https://github.com/<kullanici-adiniz>/bilge-9b-sinav-cozucu.git
+   git clone https://github.com/merenaydin23/bilge-9b-sinav-cozucu.git
    cd bilge-9b-sinav-cozucu
    ```
 
