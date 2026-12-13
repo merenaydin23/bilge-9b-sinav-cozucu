@@ -1,161 +1,125 @@
-# BİLGE-9B Turkish MMLU Exam Solver | Türkçe Sınav Çözücü
+<div align="center">
+
+# BİLGE-9B Türkçe Sınav Çözücü & Benchmark
+
+**[`BILGEM-AI/Bilge-9B-base`](https://huggingface.co/BILGEM-AI/Bilge-9B-base) üzerine [`alibayram/turkish_mmlu`](https://huggingface.co/datasets/alibayram/turkish_mmlu) ile QLoRA eğitilmiş akıllı Türkçe sınav çözüm ve optik değerlendirme platformu.**
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/merenaydin23/bilge-9b-sinav-cozucu/blob/main/colab_run.ipynb)
-[![Hugging Face Model](https://img.shields.io/badge/Hugging%20Face-Bilge--9B--Turkish--MMLU--Sinav--LoRA-0284C7?logo=huggingface)](https://huggingface.co/EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA)
-[![Base Model](https://img.shields.io/badge/Base%20Model-BILGEM--AI%2FBilge--9B--base-0369A1)](https://huggingface.co/BILGEM-AI/Bilge-9B-base)
-[![Dataset](https://img.shields.io/badge/Dataset-alibayram%2Fturkish__mmlu-0EA5E9)](https://huggingface.co/datasets/alibayram/turkish_mmlu)
-[![License: CC BY-NC 4.0](https://img.shields.io/badge/License-CC--BY--NC--4.0-lightgrey)](https://creativecommons.org/licenses/by-nc/4.0/)
+[![Hugging Face LoRA](https://img.shields.io/badge/🤗%20Model-Bilge--9B--Turkish--MMLU--Sinav--LoRA-0284C7?style=flat-square)](https://huggingface.co/EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA)
+[![Base Model](https://img.shields.io/badge/Base-BILGEM--AI%2FBilge--9B--base-0369A1?style=flat-square)](https://huggingface.co/BILGEM-AI/Bilge-9B-base)
+[![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)](http://127.0.0.1:8000/docs)
+[![License](https://img.shields.io/badge/License-CC--BY--NC--4.0-64748B?style=flat-square)](https://creativecommons.org/licenses/by-nc/4.0/)
 
-> **Developer / Geliştirici:** [EngineerEren](https://huggingface.co/EngineerEren)  
-> **Language / Dil:** English | [Türkçe](#türkçe-dokümantasyon)
+<p>
+  <a href="#-30-saniyede-başlat">Hızlı Başlat</a> •
+  <a href="#-neler-yapabilirsin">Özellikler</a> •
+  <a href="#-model-özeti">Model</a> •
+  <a href="#-english-summary">English</a>
+</p>
+
+</div>
 
 ---
 
-## English Documentation
+## ⚡ 30 Saniyede Başlat
 
-### Overview
+> **Bilgisayarında güçlü GPU yoksa bile sorun değil.** Aşağıdaki iki yoldan birini seç:
 
-This repository delivers a FastAPI REST backend and a bespoke HTML/CSS/JavaScript web application for **`EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA`**, a QLoRA fine-tuned adapter built on top of **`BILGEM-AI/Bilge-9B-base`** for Turkish multiple-choice academic question answering.
+### 1️⃣ Sıfır Kurulum — Google Colab (Ücretsiz T4 GPU)
 
-### Key Features
+1. Yukarıdaki **Open in Colab** butonuna tıkla.
+2. Menüden **Runtime → Change runtime type → T4 GPU** seç.
+3. [`colab_run.ipynb`](colab_run.ipynb) içindeki 2 hücreyi çalıştır → çıkan `trycloudflare.com` linkine tıkla. **Bitti!**
 
-- **FastAPI + Custom Static Frontend:** Single-command server (`uvicorn app:app --reload`) serving both the REST API and the institutional ice-blue web interface from `static/`.
-- **Cloud Inference Without Local GPU (`HF_TOKEN`):** Reads `HF_TOKEN` and `HF_ENDPOINT_URL` from `.env` (or the UI's **API Ayarı** modal) to run live inference via Hugging Face Inference API, returning clear Turkish error messages for invalid keys or loading (`503`) states.
-- **Unsloth & PEFT Local GPU Pipeline:** Falls back to local CUDA inference (`unsloth` or `transformers` + `peft`) when no cloud token is set, and safely switches to Demo / Preview mode on CPU-only devices.
-- **Flexible Question Input & Drag-and-Drop Upload:** Paste questions with `A`–`E` options into a single text area or drag-and-drop `.txt` / `.json` question files (`POST /api/upload`, including multi-question JSON navigation).
-- **Batch Benchmark & Scoring Mode (`POST /api/benchmark`):** Upload a JSON exam set with an answer key (`answer` / `dogru_cevap`) or load the built-in 20-question Turkish History test (`sample_tarih_20.json`) to compute accuracy (%), correct/wrong counts, average latency, and a per-question comparison table.
-- **One-Click Turkish Exam Examples:** Includes curated Turkish multiple-choice questions across History, Mathematics, Literature, and Physics (`GET /api/examples`).
+### 2️⃣ Kendi Bilgisayarında Başlat (Demo veya Colab Köprüsü)
 
-### API Endpoints
-
-| Method | Path | Description |
-|---|---|---|
-| `GET` | `/` | Serves the custom web frontend (`static/index.html`) |
-| `GET` | `/api/health` | Returns hardware mode (`live` / `demo`), backend, and model metadata |
-| `GET` | `/api/examples` | Returns ready-to-test Turkish multiple-choice exam questions |
-| `GET` | `/api/benchmark/sample` | Returns the 20-question Turkish History benchmark (`sample_tarih_20.json`) |
-| `POST` | `/api/connection/check` | Validates `HF_TOKEN` against Hugging Face without storing secrets |
-| `POST` | `/api/upload` | Parses uploaded `.txt` or `.json` question files |
-| `POST` | `/api/solve` | Runs single-question inference (or Demo preview when no CUDA GPU is available) |
-| `POST` | `/api/inference` | HF-compatible inference endpoint for remote Colab / tunnel bridging |
-| `POST` | `/api/benchmark` | Evaluates a multi-question JSON test set and returns accuracy metrics & row analysis |
-
-### Model Architecture & Fine-Tuning Details
-
-| Property | Specification |
-|---|---|
-| **LoRA Adapter** | [`EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA`](https://huggingface.co/EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA) |
-| **Base Model** | [`BILGEM-AI/Bilge-9B-base`](https://huggingface.co/BILGEM-AI/Bilge-9B-base) (`Qwen3ForCausalLM`, ~9B parameters) |
-| **Dataset** | [`alibayram/turkish_mmlu`](https://huggingface.co/datasets/alibayram/turkish_mmlu) |
-| **Fine-Tuning Method** | QLoRA (4-bit quantization) |
-| **LoRA Config** | `r = 16`, `lora_alpha = 16`, `lora_dropout = 0` |
-| **Target Modules** | `q_proj`, `k_proj`, `v_proj`, `o_proj`, `gate_proj`, `up_proj`, `down_proj` |
-| **Training Scale** | 1,200 training samples, 150 steps (NVIDIA Tesla T4 15 GB) |
-| **Framework** | Unsloth / PEFT |
-| **License** | `CC-BY-NC-4.0` |
-
-### Installation & Running
-
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/merenaydin23/bilge-9b-sinav-cozucu.git
-   cd bilge-9b-sinav-cozucu
-   ```
-
-2. **Install dependencies:**
-   - Cloud API / Lightweight UI mode (no local GPU needed):
-     ```bash
-     pip install fastapi uvicorn[standard] python-multipart httpx python-dotenv
-     ```
-   - Full local CUDA GPU setup:
-     ```bash
-     pip install -r requirements.txt
-     ```
-
-3. **Configure Hugging Face Cloud API (optional for live cloud inference):**
-   ```bash
-   cp .env.example .env
-   # Set HF_TOKEN=hf_... inside .env (or enter it in the UI via "API Ayarı")
-   ```
-
-4. **Start the FastAPI server:**
-   ```bash
-   uvicorn app:app --reload
-   ```
-   Open `http://127.0.0.1:8000` in your browser (interactive API docs are available at `http://127.0.0.1:8000/docs`).
-
-### Repository Structure
-
-```text
-bilge-9b-sinav-cozucu/
-├── app.py                  # FastAPI REST API + HF Cloud / Unsloth / PEFT router
-├── colab_run.ipynb         # One-click Google Colab T4 GPU launcher & tunnel bridge
-├── sample_tarih_20.json    # 20-question Turkish History benchmark set (KPSS/AYT)
-├── .env.example            # Environment template (HF_TOKEN, HF_ENDPOINT_URL)
-├── static/
-│   ├── index.html          # Minimal two-tab corporate HTML layout + API modal
-│   ├── styles.css          # Ice-blue theme & high-contrast typography
-│   └── app.js              # Frontend API client & benchmark table renderer
-├── requirements.txt        # Python dependencies
-├── README.md               # Bilingual documentation (EN / TR)
-└── .gitignore              # Secret, cache, and environment exclusions
+```bash
+git clone https://github.com/merenaydin23/bilge-9b-sinav-cozucu.git
+cd bilge-9b-sinav-cozucu
+pip install fastapi uvicorn[standard] python-multipart httpx python-dotenv
+uvicorn app:app --reload
 ```
 
----
-
-## Türkçe Dokümantasyon
-
-### Genel Bakış
-
-Bu depo, TÜBİTAK BİLGEM tarafından geliştirilen **`BILGEM-AI/Bilge-9B-base`** temel modeli üzerine **`alibayram/turkish_mmlu`** veri setiyle QLoRA ince ayarı yapılmış **`EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA`** modeli için **FastAPI** tabanlı REST API ve özel tasarım **HTML / CSS / JavaScript** web uygulamasını içerir.
-
-### Öne Çıkan Özellikler
-
-- **FastAPI + Özel Web Ön Yüzü:** Tek komutla (`uvicorn app:app --reload`) hem REST API'yi hem de `static/` klasöründeki kurumsal buz mavisi arayüzü sunar.
-- **Yerel GPU Olmadan Bulut API Modu (`HF_TOKEN`):** `.env` dosyasından veya arayüzdeki **API Ayarı** penceresinden girilen `HF_TOKEN` ve `HF_ENDPOINT_URL` ile doğrudan Hugging Face Inference API üzerinden canlı yanıt üretir; geçersiz token veya yüklenen (`503`) model durumlarında Türkçe bilgilendirme döndürür.
-- **Unsloth / PEFT ve Demo Modu:** Bulut token'ı yoksa yerel CUDA GPU'yu kullanır; GPU olmayan cihazlarda ise güvenli **Demo / Önizleme** modunda çalışır.
-- **Sürükle-Bırak Dosya Yükleme ve Tek Alandan Giriş:** Şıklı soruyu doğrudan yapıştırabilir veya `.txt` / `.json` soru dosyalarını sürükleyip bırakabilirsiniz (`POST /api/upload`).
-- **Toplu Test ve Skor Analizi (Benchmark):** Cevap anahtarlı `.json` test seti yükleyebilir veya hazır **20 Soruluk Örnek Tarih Testi** (`sample_tarih_20.json`) ile başarı oranını (%), doğru/yanlış sayılarını, ortalama yanıt süresini ve soru bazlı Doğru/Yanlış tablosunu ölçebilirsiniz (`POST /api/benchmark`).
-- **Tek Tıkla Hazır Türkçe Sınav Örnekleri:** Tarih, Matematik, Edebiyat ve Fizik alanlarından hazır örnek soruları tek tıkla editöre aktarır.
-
-### Kurulum ve Çalıştırma
-
-1. **Depoyu klonlayın:**
-   ```bash
-   git clone https://github.com/merenaydin23/bilge-9b-sinav-cozucu.git
-   cd bilge-9b-sinav-cozucu
-   ```
-
-2. **Bağımlılıkları kurun:**
-   - Bulut API / Hafif web arayüzü için (yerel GPU gerekmez):
-     ```bash
-     pip install fastapi uvicorn[standard] python-multipart httpx python-dotenv
-     ```
-   - Tam yerel CUDA GPU çıkarımı için:
-     ```bash
-     pip install -r requirements.txt
-     ```
-
-3. **Hugging Face Bulut API yapılandırması (isteğe bağlı):**
-   ```bash
-   cp .env.example .env
-   # .env içine HF_TOKEN=hf_... değerini yazın (veya arayüzdeki "API Ayarı" penceresinden girin)
-   ```
-
-4. **Sunucuyu başlatın:**
-   ```bash
-   uvicorn app:app --reload
-   ```
-   Tarayıcıdan `http://127.0.0.1:8000` adresini açabilirsiniz (Swagger API dokümantasyonu: `http://127.0.0.1:8000/docs`).
-
-### Güvenlik Notu
-
-Gerçek `HF_TOKEN` anahtarınızı yalnızca `.gitignore` ile dışlanan yerel `.env` dosyasında tutun; depo şablonu olarak [.env.example](.env.example) dosyasını kullanın.
+Tarayıcıda aç: **`http://127.0.0.1:8000`** *(Colab'dan aldığın `/api/inference` adresini sağ üstteki **API Ayarı** butonuna yapıştırırsan yerel arayüzün de canlı GPU'ya bağlanır).*
 
 ---
 
-### Acknowledgements / Teşekkür
+## ✨ Neler Yapabilirsin?
 
-- **Developer / Geliştirici:** [EngineerEren](https://huggingface.co/EngineerEren)
-- **Base Model:** [BILGEM-AI/Bilge-9B-base](https://huggingface.co/BILGEM-AI/Bilge-9B-base)
-- **Dataset:** [alibayram/turkish_mmlu](https://huggingface.co/datasets/alibayram/turkish_mmlu)
+| Mod | Ne İşe Yarar? |
+| :--- | :--- |
+| **🎯 Tekli Soru** | Soruyu yapıştır veya `.txt` / `.json` yükle. **Senin Şıkkın** ve **Cevap Anahtarı** seçip modeli kendinle karşılaştır. |
+| **📊 Toplu Test & Optik Anahtar** | 10 veya 20 soruyu metin olarak yapıştır, dosya yükle ya da hazır **20 Soruluk Tarih Testini** aç. Optik forma `BCACDB...` veya `1-B 2-C` yazıp anında skor al. |
+| **🔌 API Bağlantı Merkezi** | Tek tıkla **Colab T4 Köprüsü**, **Hugging Face Endpoint** veya **Demo Modu** arasında geçiş yap. |
+
+---
+
+## 🧠 Model Özeti
+
+| Özellik | Değer |
+| :--- | :--- |
+| **LoRA Adaptörü** | [`EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA`](https://huggingface.co/EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA) |
+| **Temel Model** | [`BILGEM-AI/Bilge-9B-base`](https://huggingface.co/BILGEM-AI/Bilge-9B-base) (`Qwen3ForCausalLM`, ~9B) |
+| **Veri Seti** | [`alibayram/turkish_mmlu`](https://huggingface.co/datasets/alibayram/turkish_mmlu) (1.200 eğitim örneği, 150 adım) |
+| **Eğitim Yöntemi** | QLoRA 4-bit (`r=16`, `lora_alpha=16`, Unsloth / PEFT — Tesla T4) |
+
+---
+
+<details>
+<summary><strong>🛠️ Geliştirici Detayları (API Uç Noktaları, Dosya Yapısı ve Tam GPU Kurulumu)</strong></summary>
+
+<br>
+
+**Tam Yerel CUDA GPU Kurulumu:**
+```bash
+pip install -r requirements.txt
+cp .env.example .env
+uvicorn app:app --reload
+```
+
+**REST API Uç Noktaları:**
+- `GET /` — Özel tasarım HTML/CSS/JS web arayüzü
+- `GET /api/health` — Aktif donanım / bulut bağlantı durumu
+- `GET /api/examples` — Hazır Türkçe sınav soruları
+- `GET /api/benchmark/sample` — 20 soruluk KPSS/AYT Tarih testi (`sample_tarih_20.json`)
+- `POST /api/solve` — Tekli soru çözümü + 3'lü şık karşılaştırması
+- `POST /api/benchmark/prepare` — Yapıştırılan metin veya `.txt`/`.json` dosyasını optik forma ayırır
+- `POST /api/benchmark` — Çoklu test değerlendirmesi ve `Sen vs Model` skor analizi
+- `POST /api/inference` — Uzak Colab / tünel bağlantısı için HF uyumlu çıkarım uç noktası
+- `POST /api/connection/check` — `HF_TOKEN` veya özel endpoint sağlık kontrolü
+
+**Klasör Yapısı:**
+```text
+bilge-9b-sinav-cozucu/
+├── app.py                   # FastAPI API + Cloud / Unsloth / PEFT yönlendirici
+├── colab_run.ipynb          # Tek tıkla Google Colab T4 GPU başlatıcı
+├── sample_tarih_20.json     # 20 soruluk hazır Türk Tarihi testi
+├── static/                  # Özel tasarım buz mavisi HTML / CSS / JS arayüz
+├── .env.example             # Ortam değişkeni şablonu
+├── requirements.txt         # Bağımlılıklar
+└── README.md
+```
+
+</details>
+
+---
+
+## 🌐 English Summary
+
+**BİLGE-9B Turkish MMLU Exam Solver** is a lightweight **FastAPI + custom HTML/CSS/JS** web application for [`EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA`](https://huggingface.co/EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA) (fine-tuned with 4-bit QLoRA on [`BILGEM-AI/Bilge-9B-base`](https://huggingface.co/BILGEM-AI/Bilge-9B-base) using [`alibayram/turkish_mmlu`](https://huggingface.co/datasets/alibayram/turkish_mmlu)).
+
+- **Zero-Setup Cloud GPU:** Click **Open in Colab** above to run live 4-bit inference on a free T4 GPU via `colab_run.ipynb` + Cloudflare Tunnel.
+- **Single & Batch Optical Scoring:** Solve individual questions with a 3-way choice comparison (**Your Pick vs. Model vs. Answer Key**), or paste 10+ questions / load `sample_tarih_20.json` and grade them with an interactive **Optical Answer Key**.
+- **Safe CPU Fallback:** Runs cleanly in Demo/Preview mode on machines without CUDA.
+
+---
+
+<div align="center">
+
+**Geliştirici / Developer:** **Muhammed Eren Aydın (`EngineerEren`)**
+
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/muhammederen23)
+[![GitHub](https://img.shields.io/badge/GitHub-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/merenaydin23)
+[![Hugging Face](https://img.shields.io/badge/Hugging%20Face-FFD21E?style=for-the-badge&logo=huggingface&logoColor=000)](https://huggingface.co/EngineerEren)
+
+</div>
