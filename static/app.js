@@ -1,4 +1,13 @@
 (() => {
+  // Tabs
+  const tabBtns = document.querySelectorAll(".tab-btn");
+  const tabPanels = document.querySelectorAll(".tab-panel");
+
+  // Shared Status
+  const runtimePill = document.getElementById("runtime-pill");
+  const runtimePillText = document.getElementById("runtime-pill-text");
+
+  // Single Question Tab
   const questionInput = document.getElementById("question-input");
   const solveBtn = document.getElementById("solve-btn");
   const solveBtnText = document.getElementById("solve-btn-text");
@@ -22,10 +31,6 @@
   const topPSlider = document.getElementById("top-p");
   const topPVal = document.getElementById("top-p-val");
 
-  const runtimePill = document.getElementById("runtime-pill");
-  const runtimePillText = document.getElementById("runtime-pill-text");
-  const hardwareBanner = document.getElementById("hardware-banner");
-
   const resultEmpty = document.getElementById("result-empty");
   const resultContent = document.getElementById("result-content");
   const resultModeBadge = document.getElementById("result-mode-badge");
@@ -35,37 +40,84 @@
   const predictedLetter = document.getElementById("predicted-letter");
   const answerText = document.getElementById("answer-text");
   const choicesPreview = document.getElementById("choices-preview");
-  const choicesList = document.getElementById("choices-list");
   const promptPreview = document.getElementById("prompt-preview");
   const examplesGrid = document.getElementById("examples-grid");
+
+  // Benchmark Tab
+  const benchDropzone = document.getElementById("bench-dropzone");
+  const benchFileInput = document.getElementById("bench-file-input");
+  const benchFileLabel = document.getElementById("bench-file-label");
+  const loadSampleBtn = document.getElementById("load-sample-btn");
+  const runBenchBtn = document.getElementById("run-bench-btn");
+  const benchBtnText = document.getElementById("bench-btn-text");
+  const benchSpinner = document.getElementById("bench-spinner");
+  const benchStatusBar = document.getElementById("bench-status-bar");
+  const benchStatusText = document.getElementById("bench-status-text");
+  const benchEmpty = document.getElementById("bench-empty");
+  const benchResults = document.getElementById("bench-results");
+  const benchNotice = document.getElementById("bench-notice");
+  const benchDatasetTitle = document.getElementById("bench-dataset-title");
+  const benchTableBody = document.getElementById("bench-table-body");
+  const filterBtns = document.querySelectorAll(".filter-btn");
+
+  const kpiAccuracy = document.getElementById("kpi-accuracy");
+  const kpiBarFill = document.getElementById("kpi-bar-fill");
+  const kpiTotal = document.getElementById("kpi-total");
+  const kpiCorrect = document.getElementById("kpi-correct");
+  const kpiWrong = document.getElementById("kpi-wrong");
+  const kpiLatency = document.getElementById("kpi-latency");
 
   let uploadedQuestions = [];
   let uploadedIndex = 0;
 
+  let benchmarkSource = null; // { type: "sample" } | { type: "file", file: File }
+  let lastBenchmarkRows = [];
+  let currentFilter = "all";
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  // Tab switching
+  tabBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.tab;
+      tabBtns.forEach((b) => {
+        const active = b.dataset.tab === target;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-selected", String(active));
+      });
+      tabPanels.forEach((p) => {
+        p.classList.toggle("active", p.id === `tab-${target}`);
+      });
+    });
+  });
+
   async function loadHealth() {
     try {
       const res = await fetch("/api/health");
-      if (!res.ok) throw new Error("Health endpoint failed");
+      if (!res.ok) throw new Error();
       const data = await res.json();
-
       runtimePillText.textContent = data.device_label;
       runtimePill.classList.remove("status-pill--demo", "status-pill--live");
       runtimePill.classList.add(data.is_ready ? "status-pill--live" : "status-pill--demo");
-      hardwareBanner.textContent = data.status_detail;
     } catch (_err) {
-      runtimePillText.textContent = "Sunucu bağlantısı bekleniyor";
-      hardwareBanner.textContent = "API durum bilgisi alınamadı.";
+      runtimePillText.textContent = "Bağlantı Yok";
     }
   }
 
   async function loadExamples() {
     try {
       const res = await fetch("/api/examples");
-      if (!res.ok) throw new Error("Examples endpoint failed");
+      if (!res.ok) throw new Error();
       const data = await res.json();
       renderExamples(data.examples || []);
     } catch (_err) {
-      examplesGrid.innerHTML = "<p class='panel-desc'>Hazır örnekler yüklenemedi.</p>";
+      examplesGrid.innerHTML = "";
     }
   }
 
@@ -74,14 +126,10 @@
     examples.forEach((item) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "example-card";
-      btn.innerHTML = `
-        <span class="example-tag">${escapeHtml(item.category)}</span>
-        <div class="example-title">${escapeHtml(item.title)}</div>
-        <div class="example-snippet">${escapeHtml(item.question)}</div>
-      `;
+      btn.className = "example-pill";
+      btn.textContent = `${item.category}: ${item.title}`;
       btn.addEventListener("click", () => {
-        document.querySelectorAll(".example-card").forEach((el) => el.classList.remove("active"));
+        document.querySelectorAll(".example-pill").forEach((el) => el.classList.remove("active"));
         btn.classList.add("active");
         questionInput.value = item.question;
         uploadedQuestions = [];
@@ -92,21 +140,7 @@
     });
   }
 
-  function escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
-
-  function setSolving(isBusy) {
-    solveBtn.disabled = isBusy;
-    solveBtnText.textContent = isBusy ? "Çözümleniyor..." : "Soruyu Çöz";
-    solveSpinner.classList.toggle("hidden", !isBusy);
-  }
-
-  async function handleUpload(file) {
+  async function handleSingleUpload(file) {
     if (!file) return;
     const formData = new FormData();
     formData.append("file", file);
@@ -116,14 +150,9 @@
     multiNav.classList.add("hidden");
 
     try {
-      const res = await fetch("/api/upload", {
-        method: "POST",
-        body: formData,
-      });
+      const res = await fetch("/api/upload", { method: "POST", body: formData });
       const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.detail || "Dosya yükleme başarısız.");
-      }
+      if (!res.ok) throw new Error(data.detail || "Yükleme başarısız.");
 
       uploadedQuestions = data.questions || [data.question_text];
       uploadedIndex = 0;
@@ -134,8 +163,7 @@
         multiNav.classList.remove("hidden");
         updateMultiNav();
       }
-
-      document.querySelectorAll(".example-card").forEach((el) => el.classList.remove("active"));
+      document.querySelectorAll(".example-pill").forEach((el) => el.classList.remove("active"));
     } catch (err) {
       uploadMessage.textContent = `Hata: ${err.message}`;
     }
@@ -147,17 +175,17 @@
     nextQBtn.disabled = uploadedIndex >= uploadedQuestions.length - 1;
   }
 
-  async function solveQuestion() {
+  async function solveSingle() {
     const question = questionInput.value.trim();
     if (!question) {
       questionInput.focus();
-      uploadFeedback.classList.remove("hidden");
-      uploadMessage.textContent = "Lütfen önce bir soru yazın veya hazır örneklerden birini seçin.";
-      multiNav.classList.add("hidden");
       return;
     }
 
-    setSolving(true);
+    solveBtn.disabled = true;
+    solveBtnText.textContent = "Çözülüyor...";
+    solveSpinner.classList.remove("hidden");
+
     try {
       const res = await fetch("/api/solve", {
         method: "POST",
@@ -169,92 +197,188 @@
           top_p: Number(topPSlider.value),
         }),
       });
-
       const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.detail || "Çözüm isteği başarısız oldu.");
+      if (!res.ok) throw new Error(data.detail || "İstek başarısız.");
+
+      resultEmpty.classList.add("hidden");
+      resultContent.classList.remove("hidden");
+      copyBtn.classList.remove("hidden");
+
+      const isLive = data.mode === "live";
+      resultModeBadge.textContent = isLive ? `Canlı (${data.backend})` : "Demo Önizleme";
+      resultModeBadge.classList.toggle("badge-mode--live", isLive);
+      resultLatency.textContent = `${data.latency_ms ?? 0} ms`;
+
+      if (data.predicted_choice) {
+        predictedLetter.textContent = data.predicted_choice;
+        predictedBox.classList.remove("hidden");
+      } else {
+        predictedBox.classList.add("hidden");
       }
 
-      renderResult(data);
+      answerText.textContent = data.answer || "";
+      promptPreview.textContent = data.prompt || "";
+
+      if (data.notice) {
+        resultNotice.textContent = data.notice;
+        resultNotice.classList.remove("hidden");
+      } else {
+        resultNotice.classList.add("hidden");
+      }
+
+      const choices = Object.entries(data.parsed_choices || {});
+      if (choices.length > 0) {
+        choicesPreview.innerHTML = "";
+        choices.forEach(([key, text]) => {
+          const row = document.createElement("div");
+          row.className = "choice-row";
+          if (data.predicted_choice === key) row.classList.add("choice-row--active");
+          row.innerHTML = `<strong>${escapeHtml(key)})</strong><span>${escapeHtml(text)}</span>`;
+          choicesPreview.appendChild(row);
+        });
+        choicesPreview.classList.remove("hidden");
+      } else {
+        choicesPreview.classList.add("hidden");
+      }
     } catch (err) {
       resultEmpty.classList.add("hidden");
       resultContent.classList.remove("hidden");
-      resultModeBadge.textContent = "Hata";
-      resultModeBadge.classList.remove("mode-badge--live");
       predictedBox.classList.add("hidden");
-      resultNotice.classList.add("hidden");
       choicesPreview.classList.add("hidden");
-      answerText.textContent = `İstek sırasında bir hata oluştu: ${err.message}`;
-      promptPreview.textContent = "";
+      resultNotice.classList.add("hidden");
+      answerText.textContent = `Hata: ${err.message}`;
     } finally {
-      setSolving(false);
+      solveBtn.disabled = false;
+      solveBtnText.textContent = "Soruyu Çöz";
+      solveSpinner.classList.add("hidden");
     }
   }
 
-  function renderResult(data) {
-    resultEmpty.classList.add("hidden");
-    resultContent.classList.remove("hidden");
-    copyBtn.classList.remove("hidden");
+  // Benchmark functions
+  async function loadSampleBenchmark() {
+    loadSampleBtn.disabled = true;
+    try {
+      const res = await fetch("/api/benchmark/sample");
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Örnek test yüklenemedi.");
 
-    const isLive = data.mode === "live";
-    resultModeBadge.textContent = isLive ? `Canlı Model (${data.backend})` : "Demo / Önizleme Modu";
-    resultModeBadge.classList.toggle("mode-badge--live", isLive);
-    resultLatency.textContent = `${data.latency_ms ?? 0} ms`;
+      benchmarkSource = { type: "sample" };
+      benchFileLabel.innerHTML = `Seçili: <strong>${escapeHtml(data.filename)}</strong>`;
+      benchStatusText.textContent = `${data.title} (${data.question_count} soru) teste hazır.`;
+      benchStatusBar.classList.remove("hidden");
+      runBenchBtn.disabled = false;
+    } catch (err) {
+      benchStatusBar.classList.remove("hidden");
+      benchStatusText.textContent = `Hata: ${err.message}`;
+    } finally {
+      loadSampleBtn.disabled = false;
+    }
+  }
+
+  function selectBenchmarkFile(file) {
+    if (!file) return;
+    benchmarkSource = { type: "file", file };
+    benchFileLabel.innerHTML = `Seçili: <strong>${escapeHtml(file.name)}</strong>`;
+    benchStatusText.textContent = `${file.name} seçildi. Başlatmak için "Testi Başlat" butonuna basın.`;
+    benchStatusBar.classList.remove("hidden");
+    runBenchBtn.disabled = false;
+  }
+
+  async function runBenchmark() {
+    if (!benchmarkSource) return;
+
+    runBenchBtn.disabled = true;
+    loadSampleBtn.disabled = true;
+    benchBtnText.textContent = "Test Çalışıyor...";
+    benchSpinner.classList.remove("hidden");
+
+    try {
+      let res;
+      if (benchmarkSource.type === "sample") {
+        res = await fetch("/api/benchmark", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ use_sample: true, max_new_tokens: 64, temperature: 0.0 }),
+        });
+      } else {
+        const formData = new FormData();
+        formData.append("file", benchmarkSource.file);
+        res = await fetch("/api/benchmark", { method: "POST", body: formData });
+      }
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Benchmark başarısız oldu.");
+
+      renderBenchmarkResults(data);
+    } catch (err) {
+      benchStatusBar.classList.remove("hidden");
+      benchStatusText.textContent = `Hata: ${err.message}`;
+    } finally {
+      runBenchBtn.disabled = false;
+      loadSampleBtn.disabled = false;
+      benchBtnText.textContent = "Testi Başlat";
+      benchSpinner.classList.add("hidden");
+    }
+  }
+
+  function renderBenchmarkResults(data) {
+    const s = data.summary;
+    benchEmpty.classList.add("hidden");
+    benchResults.classList.remove("hidden");
+
+    kpiAccuracy.textContent = `%${s.accuracy_percent}`;
+    kpiBarFill.style.width = `${Math.min(100, Math.max(0, s.accuracy_percent))}%`;
+    kpiTotal.textContent = String(s.total_questions);
+    kpiCorrect.textContent = String(s.correct_count);
+    kpiWrong.textContent = String(s.wrong_count);
+    kpiLatency.textContent = `${s.avg_latency_ms} ms`;
+
+    benchDatasetTitle.textContent = `${data.dataset_name} — Soru Bazlı Analiz`;
 
     if (data.notice) {
-      resultNotice.textContent = data.notice;
-      resultNotice.classList.remove("hidden");
+      benchNotice.textContent = data.notice;
+      benchNotice.classList.remove("hidden");
     } else {
-      resultNotice.classList.add("hidden");
+      benchNotice.classList.add("hidden");
     }
 
-    if (data.predicted_choice) {
-      predictedLetter.textContent = data.predicted_choice;
-      predictedBox.classList.remove("hidden");
-    } else {
-      predictedBox.classList.add("hidden");
-    }
-
-    answerText.textContent = data.answer || "";
-    promptPreview.textContent = data.prompt || "";
-
-    const choices = data.parsed_choices || {};
-    const entries = Object.entries(choices);
-    if (entries.length > 0) {
-      choicesList.innerHTML = "";
-      entries.forEach(([key, text]) => {
-        const row = document.createElement("div");
-        row.className = "choice-row";
-        if (data.predicted_choice && data.predicted_choice === key) {
-          row.classList.add("choice-row--active");
-        }
-        row.innerHTML = `<span class="choice-key">${escapeHtml(key)})</span><span>${escapeHtml(text)}</span>`;
-        choicesList.appendChild(row);
-      });
-      choicesPreview.classList.remove("hidden");
-    } else {
-      choicesPreview.classList.add("hidden");
-    }
+    lastBenchmarkRows = data.results || [];
+    currentFilter = "all";
+    filterBtns.forEach((b) => b.classList.toggle("active", b.dataset.filter === "all"));
+    renderBenchmarkTable();
   }
 
-  // Event Listeners
-  maxTokensSlider.addEventListener("input", () => {
-    maxTokensVal.textContent = maxTokensSlider.value;
-  });
-  tempSlider.addEventListener("input", () => {
-    tempVal.textContent = Number(tempSlider.value).toFixed(2);
-  });
-  topPSlider.addEventListener("input", () => {
-    topPVal.textContent = Number(topPSlider.value).toFixed(2);
-  });
+  function renderBenchmarkTable() {
+    const filtered = lastBenchmarkRows.filter((row) => {
+      if (currentFilter === "correct") return row.is_correct;
+      if (currentFilter === "wrong") return !row.is_correct;
+      return true;
+    });
+
+    benchTableBody.innerHTML = "";
+    filtered.forEach((row) => {
+      const tr = document.createElement("tr");
+      const badgeClass = row.is_correct ? "status-badge--ok" : "status-badge--err";
+      const badgeLabel = row.is_correct ? "Doğru" : "Yanlış";
+      tr.innerHTML = `
+        <td><strong>${row.index}</strong></td>
+        <td>${escapeHtml(row.topic)}</td>
+        <td>${escapeHtml(row.question_preview)}</td>
+        <td><span class="choice-chip">${escapeHtml(row.predicted_choice)}</span></td>
+        <td><span class="choice-chip">${escapeHtml(row.correct_choice)}</span></td>
+        <td>${row.latency_ms} ms</td>
+        <td><span class="status-badge ${badgeClass}">${badgeLabel}</span></td>
+      `;
+      benchTableBody.appendChild(tr);
+    });
+  }
+
+  // Event bindings
+  maxTokensSlider.addEventListener("input", () => (maxTokensVal.textContent = maxTokensSlider.value));
+  tempSlider.addEventListener("input", () => (tempVal.textContent = Number(tempSlider.value).toFixed(2)));
+  topPSlider.addEventListener("input", () => (topPVal.textContent = Number(topPSlider.value).toFixed(2)));
 
   dropzone.addEventListener("click", () => fileInput.click());
-  dropzone.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      fileInput.click();
-    }
-  });
   dropzone.addEventListener("dragover", (e) => {
     e.preventDefault();
     dropzone.classList.add("dragover");
@@ -263,14 +387,11 @@
   dropzone.addEventListener("drop", (e) => {
     e.preventDefault();
     dropzone.classList.remove("dragover");
-    if (e.dataTransfer && e.dataTransfer.files.length > 0) {
-      handleUpload(e.dataTransfer.files[0]);
-    }
+    if (e.dataTransfer?.files?.length) handleSingleUpload(e.dataTransfer.files[0]);
   });
-
   fileInput.addEventListener("change", () => {
-    if (fileInput.files && fileInput.files.length > 0) {
-      handleUpload(fileInput.files[0]);
+    if (fileInput.files?.length) {
+      handleSingleUpload(fileInput.files[0]);
       fileInput.value = "";
     }
   });
@@ -282,7 +403,6 @@
       updateMultiNav();
     }
   });
-
   nextQBtn.addEventListener("click", () => {
     if (uploadedIndex < uploadedQuestions.length - 1) {
       uploadedIndex += 1;
@@ -291,11 +411,11 @@
     }
   });
 
-  solveBtn.addEventListener("click", solveQuestion);
+  solveBtn.addEventListener("click", solveSingle);
   questionInput.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
       e.preventDefault();
-      solveQuestion();
+      solveSingle();
     }
   });
 
@@ -306,21 +426,46 @@
     resultContent.classList.add("hidden");
     resultEmpty.classList.remove("hidden");
     copyBtn.classList.add("hidden");
-    document.querySelectorAll(".example-card").forEach((el) => el.classList.remove("active"));
+    document.querySelectorAll(".example-pill").forEach((el) => el.classList.remove("active"));
     questionInput.focus();
   });
 
   copyBtn.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(answerText.textContent || "");
-      const old = copyBtn.textContent;
       copyBtn.textContent = "Kopyalandı";
-      setTimeout(() => {
-        copyBtn.textContent = old;
-      }, 1500);
-    } catch (_err) {
-      // Clipboard fallback ignored silently
+      setTimeout(() => (copyBtn.textContent = "Kopyala"), 1400);
+    } catch (_err) {}
+  });
+
+  // Benchmark events
+  benchDropzone.addEventListener("click", () => benchFileInput.click());
+  benchDropzone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    benchDropzone.classList.add("dragover");
+  });
+  benchDropzone.addEventListener("dragleave", () => benchDropzone.classList.remove("dragover"));
+  benchDropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    benchDropzone.classList.remove("dragover");
+    if (e.dataTransfer?.files?.length) selectBenchmarkFile(e.dataTransfer.files[0]);
+  });
+  benchFileInput.addEventListener("change", () => {
+    if (benchFileInput.files?.length) {
+      selectBenchmarkFile(benchFileInput.files[0]);
+      benchFileInput.value = "";
     }
+  });
+
+  loadSampleBtn.addEventListener("click", loadSampleBenchmark);
+  runBenchBtn.addEventListener("click", runBenchmark);
+
+  filterBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      currentFilter = btn.dataset.filter;
+      filterBtns.forEach((b) => b.classList.toggle("active", b === btn));
+      renderBenchmarkTable();
+    });
   });
 
   loadHealth();

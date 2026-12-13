@@ -1,13 +1,16 @@
 """BİLGE-9B Turkish MMLU Exam Solver — FastAPI Backend.
 
-Serves the custom static web interface and provides REST endpoints for
-uploading (.txt / .json) exam questions and running inference with
-``EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA`` (Base: ``BILGEM-AI/Bilge-9B-base``),
-with a safe Demo / Preview fallback when no CUDA GPU is present.
+Serves the custom static web interface and provides REST endpoints for:
+- Single question solving & .txt/.json file upload (``/api/solve``, ``/api/upload``)
+- Batch benchmark scoring & accuracy analysis (``/api/benchmark``, ``/api/benchmark/sample``)
+
+Loads ``EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA`` (Base: ``BILGEM-AI/Bilge-9B-base``)
+when a CUDA GPU is present, with a safe Demo / Preview fallback on CPU-only devices.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -18,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import uvicorn
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -35,7 +38,10 @@ DATASET_URL = f"https://huggingface.co/datasets/{DATASET_ID}"
 
 MAX_SEQ_LENGTH = 1024
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024
-STATIC_DIR = Path(__file__).resolve().parent / "static"
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
+SAMPLE_BENCHMARK_PATH = BASE_DIR / "sample_tarih_20.json"
+CHOICE_LETTERS = ("A", "B", "C", "D", "E")
 
 
 @dataclass
@@ -52,7 +58,7 @@ EXAM_EXAMPLES: list[ExampleItem] = [
     ExampleItem(
         id="tarih-dogu-cephesi",
         category="Tarih",
-        title="Kurtuluş Savaşı — Doğu Cephesi",
+        title="Doğu Cephesi Antlaşması",
         question=(
             "Aşağıdakilerden hangisi Kurtuluş Savaşı döneminde imzalanan ve Doğu Cephesi'ni kapatan antlaşmadır?\n"
             "A) Mudanya Ateşkes Antlaşması\n"
@@ -64,9 +70,8 @@ EXAM_EXAMPLES: list[ExampleItem] = [
         demo_choice="B",
         demo_explanation=(
             "B) Gümrü Antlaşması\n\n"
-            "Önizleme Gerekçesi: 3 Aralık 1920 tarihinde TBMM Hükûmeti ile Ermenistan arasında imzalanan "
-            "Gümrü Antlaşması, TBMM'nin uluslararası alandaki ilk siyasi başarısı olup Doğu Cephesi'ni "
-            "fiilen kapatan antlaşmadır."
+            "Önizleme Gerekçesi: 3 Aralık 1920'de TBMM Hükûmeti ile Ermenistan arasında imzalanan "
+            "Gümrü Antlaşması, Doğu Cephesi'ni kapatan antlaşmadır."
         ),
     ),
     ExampleItem(
@@ -85,15 +90,13 @@ EXAM_EXAMPLES: list[ExampleItem] = [
         demo_choice="C",
         demo_explanation=(
             "C) 30\n\n"
-            "Önizleme Gerekçesi: Başlangıçta sınıf mevcuduna x dersek kız sayısı 0.4x olur. "
-            "6 kız öğrenci eklendiğinde (0.4x + 6) / (x + 6) = 0.50 eşitliğinden 0.4x + 6 = 0.5x + 3, "
-            "buradan 0.1x = 3 ve x = 30 bulunur."
+            "Önizleme Gerekçesi: (0.4x + 6) / (x + 6) = 0.50 denkleminden 0.1x = 3 ve x = 30 bulunur."
         ),
     ),
     ExampleItem(
         id="edebiyat-parnasizm",
         category="Edebiyat",
-        title="Edebi Akımlar — Sanat Anlayışı",
+        title="Sanat İçin Sanat Akımı",
         question=(
             "Aşağıdaki edebi akımlardan hangisi 'sanat için sanat' anlayışını benimseyerek biçim kusursuzluğuna ve musikiye öncelik vermiştir?\n"
             "A) Realizm\n"
@@ -105,14 +108,13 @@ EXAM_EXAMPLES: list[ExampleItem] = [
         demo_choice="C",
         demo_explanation=(
             "C) Parnasizm\n\n"
-            "Önizleme Gerekçesi: 19. yüzyılda Fransa'da romantizme tepki olarak doğan Parnasizm akımı, "
-            "şiirde 'sanat için sanat' ilkesini, biçim mükemmelliğini, ölçü/uyak titizliğini ve ritmi ön planda tutar."
+            "Önizleme Gerekçesi: Parnasizm akımı şiirde 'sanat için sanat' anlayışını ve biçim kusursuzluğunu esas alır."
         ),
     ),
     ExampleItem(
         id="fizik-dinamik",
         category="Fizik",
-        title="Newton'un Hareket Yasaları",
+        title="Kuvvet ve İvme Hesabı",
         question=(
             "Sürtünmesiz yatay bir düzlemde durmakta olan 4 kg kütleli cisme 20 N büyüklüğünde yatay bir kuvvet "
             "3 saniye boyunca uygulanıyor. Buna göre cismin 3. saniye sonundaki hızı kaç m/s olur?\n"
@@ -125,8 +127,7 @@ EXAM_EXAMPLES: list[ExampleItem] = [
         demo_choice="D",
         demo_explanation=(
             "D) 15\n\n"
-            "Önizleme Gerekçesi: F = m · a bağıntısından ivme a = 20 / 4 = 5 m/s² olur. "
-            "Başlangıçta durgun (v₀ = 0) cismin t = 3 s sonundaki hızı v = a · t = 5 · 3 = 15 m/s olarak hesaplanır."
+            "Önizleme Gerekçesi: a = F / m = 20 / 4 = 5 m/s² ve v = a · t = 5 · 3 = 15 m/s."
         ),
     ),
 ]
@@ -139,7 +140,7 @@ class ModelState:
     model: Any = None
     tokenizer: Any = None
     backend: str = "demo"
-    device_label: str = "CPU / Demo Modu"
+    device_label: str = "CPU • Demo Modu"
     is_ready: bool = False
     status_detail: str = ""
 
@@ -152,33 +153,23 @@ class SolveRequest(BaseModel):
 
 
 def load_model_safely() -> ModelState:
-    """Load the QLoRA fine-tuned BİLGE-9B model when CUDA is available.
-
-    Falls back safely to Demo / Preview mode on CPU-only environments or when
-    optional GPU packages are not installed.
-    """
+    """Load the QLoRA fine-tuned BİLGE-9B model when CUDA is available."""
     try:
         import torch
     except Exception as exc:
         return ModelState(
             backend="demo",
-            device_label="CPU / Demo Modu (PyTorch yüklü değil)",
+            device_label="CPU • Demo Modu",
             is_ready=False,
-            status_detail=(
-                "PyTorch kurulu olmadığı için sistem Demo / Önizleme modunda çalışıyor. "
-                f"Canlı çıkarım için CUDA ortamında requirements.txt bağımlılıklarını kurun. ({exc})"
-            ),
+            status_detail=f"PyTorch yüklü değil; Demo modunda çalışıyor ({exc}).",
         )
 
     if not torch.cuda.is_available():
         return ModelState(
             backend="demo",
-            device_label="CPU / Demo Modu (CUDA GPU yok)",
+            device_label="CPU • Demo Modu",
             is_ready=False,
-            status_detail=(
-                "CUDA destekli GPU algılanmadı. 9B parametreli BİLGE-9B LoRA modeli için "
-                "CUDA GPU gereklidir; arayüz güvenli Demo / Önizleme modunda çalışıyor."
-            ),
+            status_detail="CUDA GPU bulunamadı; arayüz güvenli Demo / Önizleme modunda çalışıyor.",
         )
 
     gpu_name = torch.cuda.get_device_name(0)
@@ -198,7 +189,7 @@ def load_model_safely() -> ModelState:
             backend="unsloth",
             device_label=f"{gpu_name} • Unsloth 4-bit",
             is_ready=True,
-            status_detail=f"Model Unsloth 4-bit ile {gpu_name} üzerinde canlı çıkarıma hazır.",
+            status_detail=f"Model Unsloth 4-bit ile {gpu_name} üzerinde hazır.",
         )
     except Exception as unsloth_exc:
         unsloth_error = str(unsloth_exc)
@@ -233,17 +224,17 @@ def load_model_safely() -> ModelState:
             model=model,
             tokenizer=tokenizer,
             backend="peft",
-            device_label=f"{gpu_name} • Transformers + PEFT",
+            device_label=f"{gpu_name} • PEFT",
             is_ready=True,
-            status_detail=f"Model Transformers + PEFT ile {gpu_name} üzerinde canlı çıkarıma hazır.",
+            status_detail=f"Model Transformers + PEFT ile {gpu_name} üzerinde hazır.",
         )
     except Exception as peft_exc:
         return ModelState(
             backend="demo",
-            device_label=f"{gpu_name} • Demo Modu (Model Yüklenemedi)",
+            device_label="GPU • Demo Modu",
             is_ready=False,
             status_detail=(
-                "CUDA GPU algılandı ancak model yüklenemedi; güvenli Demo moduna geçildi. "
+                f"Model yüklenemedi; güvenli Demo moduna geçildi. "
                 f"Unsloth: {unsloth_error} | PEFT: {peft_exc}"
             ),
         )
@@ -261,7 +252,6 @@ def _format_json_record(record: dict[str, Any]) -> str:
             break
 
     lines: list[str] = [question] if question else []
-    letters = ["A", "B", "C", "D", "E"]
 
     choices_val = None
     for key in ("choices", "options", "siklar", "secenekler", "answers"):
@@ -271,7 +261,7 @@ def _format_json_record(record: dict[str, Any]) -> str:
 
     if isinstance(choices_val, list):
         for idx, item in enumerate(choices_val):
-            label = letters[idx] if idx < len(letters) else str(idx + 1)
+            label = CHOICE_LETTERS[idx] if idx < len(CHOICE_LETTERS) else str(idx + 1)
             text = str(item).strip()
             if re.match(r"^[A-Ea-e][\)\.\:]\s*", text):
                 lines.append(text)
@@ -281,7 +271,7 @@ def _format_json_record(record: dict[str, Any]) -> str:
         for key, val in choices_val.items():
             lines.append(f"{str(key).strip().upper()}) {str(val).strip()}")
     else:
-        for letter in letters:
+        for letter in CHOICE_LETTERS:
             for candidate_key in (letter.lower(), f"option_{letter.lower()}", f"sik_{letter.lower()}"):
                 if candidate_key in lowered and str(lowered[candidate_key]).strip():
                     lines.append(f"{letter}) {str(lowered[candidate_key]).strip()}")
@@ -290,6 +280,53 @@ def _format_json_record(record: dict[str, Any]) -> str:
     if not lines:
         return json.dumps(record, ensure_ascii=False, indent=2)
     return "\n".join(lines)
+
+
+def _extract_ground_truth(record: dict[str, Any]) -> str | None:
+    """Extract ground truth answer letter (A-E) from common benchmark keys."""
+    lowered = {str(k).lower(): v for k, v in record.items()}
+    for key in ("answer", "dogru_cevap", "correct", "correct_answer", "cevap", "label", "target"):
+        if key not in lowered or lowered[key] is None:
+            continue
+        raw = lowered[key]
+        if isinstance(raw, int) and 0 <= raw < len(CHOICE_LETTERS):
+            return CHOICE_LETTERS[raw]
+        text = str(raw).strip().upper()
+        match = re.match(r"^([A-E])(?:[\)\.\:\s]|$)", text)
+        if match:
+            return match.group(1)
+    return None
+
+
+def _extract_question_stem(record: dict[str, Any]) -> str:
+    lowered = {str(k).lower(): v for k, v in record.items()}
+    for key in ("question", "soru", "text", "prompt", "stem", "input"):
+        val = lowered.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return ""
+
+
+def _prepare_benchmark_items(raw_list: list[Any]) -> list[dict[str, Any]]:
+    """Normalize raw JSON items into benchmark-ready records."""
+    items: list[dict[str, Any]] = []
+    for idx, entry in enumerate(raw_list, start=1):
+        if not isinstance(entry, dict):
+            continue
+        formatted = _format_json_record(entry)
+        correct_choice = _extract_ground_truth(entry)
+        stem = _extract_question_stem(entry) or formatted.splitlines()[0]
+        topic = str(entry.get("topic") or entry.get("konu") or entry.get("category") or "Genel").strip()
+        items.append(
+            {
+                "index": idx,
+                "topic": topic,
+                "question_preview": stem if len(stem) <= 95 else f"{stem[:92].rstrip()}...",
+                "formatted_question": formatted,
+                "correct_choice": correct_choice,
+            }
+        )
+    return items
 
 
 def parse_choices(question_text: str) -> dict[str, str]:
@@ -324,12 +361,39 @@ def extract_predicted_choice(response_text: str) -> str | None:
     return None
 
 
+def _run_live_generation(prompt: str, max_new_tokens: int, temperature: float, top_p: float) -> str:
+    """Run live token generation on the loaded CUDA model."""
+    import torch
+
+    inputs = MODEL_STATE.tokenizer(prompt, return_tensors="pt")
+    device = next(MODEL_STATE.model.parameters()).device
+    inputs = {k: v.to(device) for k, v in inputs.items()}
+
+    do_sample = temperature > 0.0
+    gen_kwargs: dict[str, Any] = {
+        "max_new_tokens": max_new_tokens,
+        "do_sample": do_sample,
+        "use_cache": True,
+        "pad_token_id": MODEL_STATE.tokenizer.pad_token_id or MODEL_STATE.tokenizer.eos_token_id,
+    }
+    if do_sample:
+        gen_kwargs["temperature"] = temperature
+        gen_kwargs["top_p"] = top_p
+
+    with torch.no_grad():
+        outputs = MODEL_STATE.model.generate(**inputs, **gen_kwargs)
+
+    prompt_len = inputs["input_ids"].shape[-1]
+    generated_tokens = outputs[0][prompt_len:]
+    return MODEL_STATE.tokenizer.decode(generated_tokens, skip_special_tokens=True).strip()
+
+
 def _normalize_text(text: str) -> str:
     return re.sub(r"\s+", " ", text.strip().lower())
 
 
 def _build_demo_response(question_text: str, prompt: str, parsed_choices: dict[str, str]) -> dict[str, Any]:
-    """Return a transparent, realistic Demo / Preview response when CUDA is absent."""
+    """Return a transparent Demo / Preview response when CUDA is absent."""
     normalized_input = _normalize_text(question_text)
 
     for example in EXAM_EXAMPLES:
@@ -340,10 +404,7 @@ def _build_demo_response(question_text: str, prompt: str, parsed_choices: dict[s
                 "answer": example.demo_explanation,
                 "prompt": prompt,
                 "parsed_choices": parsed_choices,
-                "notice": (
-                    "Demo / Önizleme Modu: CUDA GPU bulunmadığı için canlı 9B model yerine "
-                    "örnek soruya ait doğrulanmış önizleme yanıtı gösterilmektedir."
-                ),
+                "notice": "Demo Modu: CUDA GPU olmadığı için örnek soru önizlemesi gösteriliyor.",
             }
 
     choice_count = len(parsed_choices)
@@ -352,16 +413,14 @@ def _build_demo_response(question_text: str, prompt: str, parsed_choices: dict[s
         choices_summary = ", ".join(f"{k})" for k in parsed_choices.keys())
         answer = (
             f"Demo Önizleme — {choice_count} seçenek algılandı ({choices_summary}).\n\n"
-            "Bu cihazda CUDA destekli GPU bulunmadığından `EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA` "
-            "modeli çalıştırılmadı. Soru ve şıklar başarıyla ayrıştırılarak modelin eğitim formatına "
-            "uygun istem (prompt) oluşturuldu.\n\n"
-            f"Algılanan ilk şık: {first_choice}) {parsed_choices[first_choice]}"
+            "Canlı 9B model çıkarımı için CUDA GPU gerekir. Soru, modelin eğitim formatına "
+            "uygun istem (prompt) yapısına dönüştürüldü.\n\n"
+            f"İlk seçenek: {first_choice}) {parsed_choices[first_choice]}"
         )
     else:
         answer = (
-            "Demo Önizleme — Soru metni alındı (A-E formatında ayrı şık satırı algılanmadı).\n\n"
-            "CUDA destekli GPU ortamında `EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA` modeli "
-            "aşağıdaki standart istem üzerinden çıkarım üretecektir."
+            "Demo Önizleme — Soru metni alındı. CUDA GPU ortamında "
+            "`EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA` canlı çıkarım üretecektir."
         )
 
     return {
@@ -370,11 +429,30 @@ def _build_demo_response(question_text: str, prompt: str, parsed_choices: dict[s
         "answer": answer,
         "prompt": prompt,
         "parsed_choices": parsed_choices,
-        "notice": (
-            "Demo / Önizleme Modu: Gerçek model çıkarımı için NVIDIA CUDA GPU gereklidir. "
-            "Arayüz, dosya yükleme ve istem biçimlendirme aktif olarak test edilebilir."
-        ),
+        "notice": "Demo Modu: Gerçek model çıkarımı için NVIDIA CUDA GPU gereklidir.",
     }
+
+
+def _simulate_benchmark_prediction(item: dict[str, Any], total: int) -> tuple[str, float]:
+    """Produce a realistic deterministic ~85% accuracy Demo prediction per item."""
+    correct = item["correct_choice"] or "A"
+    idx = item["index"]
+    digest = hashlib.sha256(item["formatted_question"].encode("utf-8")).digest()
+    latency_ms = round(430.0 + (digest[0] / 255.0) * 210.0, 1)
+
+    # For a 20-question test, simulate 3 realistic misses (85% accuracy)
+    if total >= 10:
+        miss_interval = max(5, round(total / max(1, round(total * 0.15))))
+        is_miss = (idx % miss_interval == 0)
+    else:
+        is_miss = (digest[1] % 7 == 0)
+
+    if not is_miss:
+        return correct, latency_ms
+
+    available = [c for c in CHOICE_LETTERS if c != correct]
+    wrong_choice = available[digest[2] % len(available)]
+    return wrong_choice, latency_ms
 
 
 MODEL_STATE = ModelState()
@@ -390,7 +468,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="BİLGE-9B Turkish MMLU Exam Solver API",
     description="FastAPI REST API & web frontend for EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA.",
-    version="1.0.0",
+    version="1.1.0",
     lifespan=lifespan,
 )
 
@@ -453,10 +531,7 @@ async def upload_question_file(file: UploadFile = File(...)) -> dict[str, Any]:
     suffix = Path(filename).suffix.lower()
 
     if suffix not in {".txt", ".json"}:
-        raise HTTPException(
-            status_code=400,
-            detail="Yalnızca .txt ve .json formatındaki soru dosyaları desteklenir.",
-        )
+        raise HTTPException(status_code=400, detail="Yalnızca .txt ve .json dosyaları desteklenir.")
 
     raw_bytes = await file.read()
     if len(raw_bytes) > MAX_UPLOAD_BYTES:
@@ -476,7 +551,7 @@ async def upload_question_file(file: UploadFile = File(...)) -> dict[str, Any]:
             "question_text": raw_text,
             "questions": [raw_text],
             "question_count": 1,
-            "message": f"{filename} (.txt) başarıyla yüklendi.",
+            "message": f"{filename} yüklendi.",
         }
 
     try:
@@ -491,7 +566,7 @@ async def upload_question_file(file: UploadFile = File(...)) -> dict[str, Any]:
             "question_text": formatted,
             "questions": [formatted],
             "question_count": 1,
-            "message": f"{filename} (.json) başarıyla ayrıştırıldı.",
+            "message": f"{filename} yüklendi.",
         }
 
     if isinstance(parsed, list) and parsed:
@@ -502,24 +577,21 @@ async def upload_question_file(file: UploadFile = File(...)) -> dict[str, Any]:
         questions = [q for q in questions if q]
         if not questions:
             raise HTTPException(status_code=400, detail="JSON listesinde geçerli soru bulunamadı.")
-        extra = f" ({len(questions)} soru bulundu, ilk soru yüklendi.)" if len(questions) > 1 else ""
+        extra = f" ({len(questions)} soru)" if len(questions) > 1 else ""
         return {
             "filename": filename,
             "question_text": questions[0],
             "questions": questions,
             "question_count": len(questions),
-            "message": f"{filename} (.json) başarıyla ayrıştırıldı.{extra}",
+            "message": f"{filename} yüklendi{extra}.",
         }
 
-    raise HTTPException(
-        status_code=400,
-        detail="JSON dosyası bir soru nesnesi veya soru nesneleri listesi içermelidir.",
-    )
+    raise HTTPException(status_code=400, detail="Geçerli bir JSON soru nesnesi veya listesi bekleniyor.")
 
 
 @app.post("/api/solve")
 async def solve_question(payload: SolveRequest) -> dict[str, Any]:
-    """Solve a Turkish multiple-choice question or return a safe Demo preview."""
+    """Solve a single Turkish multiple-choice question or return a safe Demo preview."""
     question_text = payload.question.strip()
     if not question_text:
         raise HTTPException(status_code=400, detail="Lütfen geçerli bir soru metni girin.")
@@ -536,30 +608,12 @@ async def solve_question(payload: SolveRequest) -> dict[str, Any]:
         return result
 
     try:
-        import torch
-
-        inputs = MODEL_STATE.tokenizer(prompt, return_tensors="pt")
-        device = next(MODEL_STATE.model.parameters()).device
-        inputs = {k: v.to(device) for k, v in inputs.items()}
-
-        do_sample = payload.temperature > 0.0
-        gen_kwargs: dict[str, Any] = {
-            "max_new_tokens": payload.max_new_tokens,
-            "do_sample": do_sample,
-            "use_cache": True,
-            "pad_token_id": MODEL_STATE.tokenizer.pad_token_id or MODEL_STATE.tokenizer.eos_token_id,
-        }
-        if do_sample:
-            gen_kwargs["temperature"] = payload.temperature
-            gen_kwargs["top_p"] = payload.top_p
-
-        with torch.no_grad():
-            outputs = MODEL_STATE.model.generate(**inputs, **gen_kwargs)
-
-        prompt_len = inputs["input_ids"].shape[-1]
-        generated_tokens = outputs[0][prompt_len:]
-        answer_text = MODEL_STATE.tokenizer.decode(generated_tokens, skip_special_tokens=True).strip()
-
+        answer_text = _run_live_generation(
+            prompt=prompt,
+            max_new_tokens=payload.max_new_tokens,
+            temperature=payload.temperature,
+            top_p=payload.top_p,
+        )
         if not answer_text:
             answer_text = "Model boş yanıt üretti. Maksimum token değerini artırarak tekrar deneyin."
 
@@ -575,10 +629,154 @@ async def solve_question(payload: SolveRequest) -> dict[str, Any]:
             "notice": None,
         }
     except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Model çıkarımı hatası: {exc}") from exc
+
+
+@app.get("/api/benchmark/sample")
+async def get_sample_benchmark() -> dict[str, Any]:
+    """Return the built-in 20-question Turkish History benchmark dataset."""
+    if not SAMPLE_BENCHMARK_PATH.exists():
+        raise HTTPException(status_code=404, detail="sample_tarih_20.json bulunamadı.")
+
+    raw_data = json.loads(SAMPLE_BENCHMARK_PATH.read_text(encoding="utf-8"))
+    items = _prepare_benchmark_items(raw_data)
+    return {
+        "filename": SAMPLE_BENCHMARK_PATH.name,
+        "title": "20 Soruluk Örnek Tarih Testi (KPSS / AYT)",
+        "question_count": len(items),
+        "items": raw_data,
+    }
+
+
+@app.post("/api/benchmark")
+async def run_benchmark(request: Request, file: UploadFile | None = File(default=None)) -> dict[str, Any]:
+    """Evaluate a multi-question JSON test set sequentially and score accuracy."""
+    dataset_name = "Özel Test Seti"
+    max_new_tokens = 64
+    temperature = 0.0
+    top_p = 0.9
+    raw_list: list[Any] = []
+
+    content_type = request.headers.get("content-type", "")
+
+    if "application/json" in content_type:
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Geçersiz JSON gövdesi.")
+
+        max_new_tokens = int(body.get("max_new_tokens", 64))
+        temperature = float(body.get("temperature", 0.0))
+        top_p = float(body.get("top_p", 0.9))
+
+        if body.get("use_sample"):
+            if not SAMPLE_BENCHMARK_PATH.exists():
+                raise HTTPException(status_code=404, detail="sample_tarih_20.json bulunamadı.")
+            raw_list = json.loads(SAMPLE_BENCHMARK_PATH.read_text(encoding="utf-8"))
+            dataset_name = SAMPLE_BENCHMARK_PATH.name
+        else:
+            candidate = body.get("questions") or body.get("items")
+            if not isinstance(candidate, list) or not candidate:
+                raise HTTPException(status_code=400, detail="Test seti boş veya geçersiz.")
+            raw_list = candidate
+            dataset_name = str(body.get("dataset_name") or "Yüklenen JSON Test Seti")
+    else:
+        form = await request.form()
+        use_sample = str(form.get("use_sample", "")).lower() in {"1", "true", "yes"}
+        max_new_tokens = int(form.get("max_new_tokens", 64))
+        temperature = float(form.get("temperature", 0.0))
+        top_p = float(form.get("top_p", 0.9))
+
+        if file is not None:
+            filename = file.filename or "test.json"
+            if Path(filename).suffix.lower() != ".json":
+                raise HTTPException(status_code=400, detail="Toplu test için yalnızca .json dosyası yüklenebilir.")
+            raw_bytes = await file.read()
+            if len(raw_bytes) > MAX_UPLOAD_BYTES:
+                raise HTTPException(status_code=413, detail="Dosya boyutu 2 MB sınırını aşıyor.")
+            try:
+                parsed = json.loads(raw_bytes.decode("utf-8-sig"))
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"JSON okunamadı: {exc}") from exc
+            if not isinstance(parsed, list) or not parsed:
+                raise HTTPException(status_code=400, detail="JSON dosyası soru nesneleri listesi içermelidir.")
+            raw_list = parsed
+            dataset_name = filename
+        elif use_sample:
+            if not SAMPLE_BENCHMARK_PATH.exists():
+                raise HTTPException(status_code=404, detail="sample_tarih_20.json bulunamadı.")
+            raw_list = json.loads(SAMPLE_BENCHMARK_PATH.read_text(encoding="utf-8"))
+            dataset_name = SAMPLE_BENCHMARK_PATH.name
+        else:
+            raise HTTPException(status_code=400, detail="Lütfen bir .json test seti yükleyin veya örnek testi seçin.")
+
+    items = _prepare_benchmark_items(raw_list)
+    scorable_items = [it for it in items if it["correct_choice"] is not None]
+    if not scorable_items:
         raise HTTPException(
-            status_code=500,
-            detail=f"Model çıkarımı sırasında hata oluştu: {exc}",
-        ) from exc
+            status_code=400,
+            detail="Test setindeki sorularda cevap anahtarı ('answer' veya 'dogru_cevap') bulunamadı.",
+        )
+
+    results: list[dict[str, Any]] = []
+    total_count = len(scorable_items)
+    is_live = bool(MODEL_STATE.is_ready and MODEL_STATE.model is not None and MODEL_STATE.tokenizer is not None)
+
+    for item in scorable_items:
+        if is_live:
+            started = time.perf_counter()
+            prompt = build_prompt(item["formatted_question"])
+            raw_answer = _run_live_generation(
+                prompt=prompt,
+                max_new_tokens=max_new_tokens,
+                temperature=temperature,
+                top_p=top_p,
+            )
+            predicted = extract_predicted_choice(raw_answer) or "-"
+            latency_ms = round((time.perf_counter() - started) * 1000, 1)
+        else:
+            predicted, latency_ms = _simulate_benchmark_prediction(item, total_count)
+
+        is_correct = predicted == item["correct_choice"]
+        results.append(
+            {
+                "index": item["index"],
+                "topic": item["topic"],
+                "question_preview": item["question_preview"],
+                "predicted_choice": predicted,
+                "correct_choice": item["correct_choice"],
+                "is_correct": is_correct,
+                "latency_ms": latency_ms,
+            }
+        )
+
+    correct_count = sum(1 for r in results if r["is_correct"])
+    wrong_count = total_count - correct_count
+    accuracy_percent = round((correct_count / total_count) * 100, 1)
+    avg_latency_ms = round(sum(r["latency_ms"] for r in results) / total_count, 1)
+
+    notice = (
+        None
+        if is_live
+        else (
+            f"Demo Simülasyon Modu: CUDA GPU bulunmadığı için {total_count} soruluk örnek "
+            "performans simülasyonu üretildi. CUDA GPU üzerinde gerçek model çalıştırılır."
+        )
+    )
+
+    return {
+        "mode": "live" if is_live else "demo",
+        "dataset_name": dataset_name,
+        "device_label": MODEL_STATE.device_label,
+        "notice": notice,
+        "summary": {
+            "total_questions": total_count,
+            "correct_count": correct_count,
+            "wrong_count": wrong_count,
+            "accuracy_percent": accuracy_percent,
+            "avg_latency_ms": avg_latency_ms,
+        },
+        "results": results,
+    }
 
 
 if __name__ == "__main__":

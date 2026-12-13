@@ -1,0 +1,262 @@
+[
+  {
+    "id": 1,
+    "topic": "İnkılap Tarihi",
+    "question": "Kurtuluş Savaşı döneminde TBMM Hükûmeti'nin uluslararası alanda kazandığı ilk siyasi başarı olan ve Doğu Cephesi'ni kapatan antlaşma hangisidir?",
+    "choices": [
+      "Mudanya Ateşkes Antlaşması",
+      "Gümrü Antlaşması",
+      "Moskova Antlaşması",
+      "Kars Antlaşması",
+      "Ankara Antlaşması"
+    ],
+    "answer": "B"
+  },
+  {
+    "id": 2,
+    "topic": "İnkılap Tarihi",
+    "question": "Misak-ı Milli kararları 28 Ocak 1920 tarihinde aşağıdakilerden hangisi tarafından kabul edilmiştir?",
+    "choices": [
+      "I. TBMM",
+      "Heyet-i Temsiliye",
+      "Son Osmanlı Mebusan Meclisi",
+      "Erzurum Kongresi",
+      "Sivas Kongresi"
+    ],
+    "answer": "C"
+  },
+  {
+    "id": 3,
+    "topic": "İnkılap Tarihi",
+    "question": "Mustafa Kemal Paşa'ya TBMM tarafından 'Başkomutanlık' yetkisi hangi muharebenin hemen ardından verilmiştir?",
+    "choices": [
+      "I. İnönü Muharebesi",
+      "II. İnönü Muharebesi",
+      "Kütahya-Eskişehir Muharebeleri",
+      "Sakarya Meydan Muharebesi",
+      "Büyük Taarruz"
+    ],
+    "answer": "C"
+  },
+  {
+    "id": 4,
+    "topic": "İnkılap Tarihi",
+    "question": "Türkiye Cumhuriyeti'nin ilk anayasal belgesi sayılan 1921 Teşkilat-ı Esasiye Kanunu hangi zaferin ardından kabul edilmiştir?",
+    "choices": [
+      "I. İnönü Muharebesi",
+      "II. İnönü Muharebesi",
+      "Sakarya Meydan Muharebesi",
+      "Başkomutanlık Meydan Muharebesi",
+      "Gediz Taarruzu"
+    ],
+    "answer": "A"
+  },
+  {
+    "id": 5,
+    "topic": "İnkılap Tarihi",
+    "question": "Sakarya Meydan Muharebesi sonrasında Fransa ile imzalanarak Güney Cephesi'ndeki silahlı mücadeleyi sona erdiren antlaşma hangisidir?",
+    "choices": [
+      "Lozan Antlaşması",
+      "Kars Antlaşması",
+      "Ankara Antlaşması",
+      "Mudanya Ateşkes Antlaşması",
+      "Moskova Antlaşması"
+    ],
+    "answer": "C"
+  },
+  {
+    "id": 6,
+    "topic": "İnkılap Tarihi",
+    "question": "Mustafa Kemal Paşa'nın 'Hattı müdafaa yoktur, sathı müdafaa vardır. O satıh bütün vatandır.' emrini verdiği muharebe hangisidir?",
+    "choices": [
+      "Anafartalar Muharebesi",
+      "I. İnönü Muharebesi",
+      "II. İnönü Muharebesi",
+      "Sakarya Meydan Muharebesi",
+      "Dumlupınar Meydan Muharebesi"
+    ],
+    "answer": "D"
+  },
+  {
+    "id": 7,
+    "topic": "Dış Politika",
+    "question": "Lozan Barış Antlaşması'nda kesin çözüme kavuşturulamayarak Türkiye ile İngiltere arasındaki ikili görüşmelere bırakılan konu hangisidir?",
+    "choices": [
+      "Kapitülasyonlar",
+      "Yabancı Okullar",
+      "Musul Sorunu",
+      "Dış Borçlar",
+      "Azınlık Hakları"
+    ],
+    "answer": "C"
+  },
+  {
+    "id": 8,
+    "topic": "Atatürk İlkeleri",
+    "question": "17 Şubat 1923 tarihinde toplanan İzmir İktisat Kongresi'nin başkanlığını aşağıdakilerden hangisi yapmıştır?",
+    "choices": [
+      "İsmet İnönü",
+      "Kazım Karabekir",
+      "Fevzi Çakmak",
+      "Rauf Orbay",
+      "Ali Fuat Cebesoy"
+    ],
+    "answer": "B"
+  },
+  {
+    "id": 9,
+    "topic": "Atatürk İnkılapları",
+    "question": "3 Mart 1924 tarihinde Halifeliğin kaldırılmasıyla aynı gün kabul edilerek eğitim ve öğretimde birliği sağlayan kanun hangisidir?",
+    "choices": [
+      "Takrir-i Sükun Kanunu",
+      "Tevhid-i Tedrisat Kanunu",
+      "Maarif Teşkilatı Hakkında Kanun",
+      "Hıyanet-i Vataniye Kanunu",
+      "Kabotaş Kanunu"
+    ],
+    "answer": "B"
+  },
+  {
+    "id": 10,
+    "topic": "Siyasi Hayat",
+    "question": "Cumhuriyet döneminde çok partili hayata geçiş denemeleri kapsamında kurulan ilk muhalefet partisi hangisidir?",
+    "choices": [
+      "Serbest Cumhuriyet Fırkası",
+      "Demokrat Parti",
+      "Terakkiperver Cumhuriyet Fırkası",
+      "Ahali Cumhuriyet Fırkası",
+      "Milli Kalkınma Partisi"
+    ],
+    "answer": "C"
+  },
+  {
+    "id": 11,
+    "topic": "Atatürk İnkılapları",
+    "question": "1926 yılında kabul edilen Türk Medeni Kanunu aşağıdaki ülkelerden hangisinin medeni kanunu örnek alınarak hazırlanmıştır?",
+    "choices": [
+      "Fransa",
+      "Almanya",
+      "İtalya",
+      "İsviçre",
+      "Belçika"
+    ],
+    "answer": "D"
+  },
+  {
+    "id": 12,
+    "topic": "Dış Politika",
+    "question": "Türkiye'nin Boğazlar üzerindeki tam egemenliğini sağlayan Montrö Boğazlar Sözleşmesi hangi yılda imzalanmıştır?",
+    "choices": [
+      "1932",
+      "1934",
+      "1936",
+      "1938",
+      "1939"
+    ],
+    "answer": "C"
+  },
+  {
+    "id": 13,
+    "topic": "Dış Politika",
+    "question": "Hatay Cumhuriyeti Meclisinin aldığı kararla Hatay'ın ana vatana katılması hangi yılda gerçekleşmiştir?",
+    "choices": [
+      "1936",
+      "1937",
+      "1938",
+      "1939",
+      "1940"
+    ],
+    "answer": "D"
+  },
+  {
+    "id": 14,
+    "topic": "Osmanlı Tarihi",
+    "question": "Osmanlı Devleti'nde gelirleri hizmet karşılığı olarak devlet görevlilerine ve sipahilere bırakılan, tarımsal üretimi ve taşra güvenliğini sağlayan toprak sistemi hangisidir?",
+    "choices": [
+      "İltizam Sistemi",
+      "Tımar Sistemi",
+      "Malikane Sistemi",
+      "Lonca Sistemi",
+      "Devşirme Sistemi"
+    ],
+    "answer": "B"
+  },
+  {
+    "id": 15,
+    "topic": "Osmanlı Tarihi",
+    "question": "Osmanlı Devleti'nde Nizam-ı Cedid ıslahatları döneminde (III. Selim) ilk daimi elçilik hangi şehirde açılmıştır?",
+    "choices": [
+      "Paris",
+      "Viyana",
+      "Berlin",
+      "Londra",
+      "Moskova"
+    ],
+    "answer": "D"
+  },
+  {
+    "id": 16,
+    "topic": "Osmanlı Tarihi",
+    "question": "Türk tarihinin ilk anayasası olarak kabul edilen Kanun-i Esasi hangi yılda ilan edilmiştir?",
+    "choices": [
+      "1839",
+      "1856",
+      "1876",
+      "1908",
+      "1921"
+    ],
+    "answer": "C"
+  },
+  {
+    "id": 17,
+    "topic": "İnkılap Tarihi",
+    "question": "Sivas Kongresi'nde ülkedeki tüm milli cemiyetlerin tek çatı altında birleştirilmesiyle kurulan örgütün adı nedir?",
+    "choices": [
+      "Müdafaa-i Hukuk-u Milliye",
+      "Anadolu ve Rumeli Müdafaa-i Hukuk Cemiyeti",
+      "Karakol Cemiyeti",
+      "Felak-ı Vatan Grubu",
+      "Kilikyalılar Cemiyeti"
+    ],
+    "answer": "B"
+  },
+  {
+    "id": 18,
+    "topic": "Atatürk İnkılapları",
+    "question": "Türk kadınına milletvekili seçme ve seçilme hakkı Anayasa değişikliği ile hangi yılda tanınmıştır?",
+    "choices": [
+      "1926",
+      "1930",
+      "1933",
+      "1934",
+      "1937"
+    ],
+    "answer": "D"
+  },
+  {
+    "id": 19,
+    "topic": "Osmanlı Tarihi",
+    "question": "II. Balkan Savaşı sonrasında Osmanlı Devleti ile Bulgaristan arasında imzalanan ve Meriç Nehri'ni sınır kabul eden antlaşma hangisidir?",
+    "choices": [
+      "Londra Antlaşması",
+      "Bükreş Antlaşması",
+      "İstanbul Antlaşması",
+      "Atina Antlaşması",
+      "Uşi Antlaşması"
+    ],
+    "answer": "C"
+  },
+  {
+    "id": 20,
+    "topic": "Atatürk İlkeleri",
+    "question": "1925 yılında köylünün üzerindeki ağır vergi yükünü kaldırmak amacıyla Aşar (Öşür) Vergisi'nin kaldırılması doğrudan hangi Atatürk ilkesiyle ilişkilidir?",
+    "choices": [
+      "Milliyetçilik",
+      "Laiklik",
+      "Halkçılık",
+      "İnkılapçılık",
+      "Cumhuriyetçilik"
+    ],
+    "answer": "C"
+  }
+]

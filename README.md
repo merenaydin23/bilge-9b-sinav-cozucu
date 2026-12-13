@@ -22,6 +22,7 @@ This repository delivers a FastAPI REST backend and a bespoke HTML/CSS/JavaScrip
 - **Unsloth & PEFT Inference Pipeline:** Prioritizes `unsloth.FastLanguageModel` (4-bit) on CUDA GPUs and automatically falls back to `transformers` + `peft` when needed.
 - **Safe CPU / No-GPU Fallback:** Wrapped in `try-except` hardware checks; on CPU-only devices, `POST /api/solve` returns realistic Demo / Preview responses and prompt previews without crashing.
 - **Flexible Question Input & Drag-and-Drop Upload:** Paste questions with `A`–`E` options into a single text area or drag-and-drop `.txt` / `.json` question files (`POST /api/upload`, including multi-question JSON navigation).
+- **Batch Benchmark & Scoring Mode (`POST /api/benchmark`):** Upload a JSON exam set with an answer key (`answer` / `dogru_cevap`) or load the built-in 20-question Turkish History test (`sample_tarih_20.json`) to compute accuracy (%), correct/wrong counts, average latency, and a per-question comparison table.
 - **One-Click Turkish Exam Examples:** Includes curated Turkish multiple-choice questions across History, Mathematics, Literature, and Physics (`GET /api/examples`).
 
 ### API Endpoints
@@ -31,8 +32,10 @@ This repository delivers a FastAPI REST backend and a bespoke HTML/CSS/JavaScrip
 | `GET` | `/` | Serves the custom web frontend (`static/index.html`) |
 | `GET` | `/api/health` | Returns hardware mode (`live` / `demo`), backend, and model metadata |
 | `GET` | `/api/examples` | Returns ready-to-test Turkish multiple-choice exam questions |
+| `GET` | `/api/benchmark/sample` | Returns the 20-question Turkish History benchmark (`sample_tarih_20.json`) |
 | `POST` | `/api/upload` | Parses uploaded `.txt` or `.json` question files |
-| `POST` | `/api/solve` | Runs inference (or Demo preview when no CUDA GPU is available) |
+| `POST` | `/api/solve` | Runs single-question inference (or Demo preview when no CUDA GPU is available) |
+| `POST` | `/api/benchmark` | Evaluates a multi-question JSON test set and returns accuracy metrics & row analysis |
 
 ### Model Architecture & Fine-Tuning Details
 
@@ -77,10 +80,11 @@ This repository delivers a FastAPI REST backend and a bespoke HTML/CSS/JavaScrip
 ```text
 bilge-9b-sinav-cozucu/
 ├── app.py                                   # FastAPI REST API + safe Unsloth/PEFT loader
+├── sample_tarih_20.json                     # 20-question Turkish History benchmark set (KPSS/AYT)
 ├── static/
-│   ├── index.html                           # Custom corporate HTML layout
+│   ├── index.html                           # Minimal two-tab corporate HTML layout
 │   ├── styles.css                           # Ice-blue theme & high-contrast typography
-│   └── app.js                               # Frontend API client & drag-and-drop handler
+│   └── app.js                               # Frontend API client & benchmark table renderer
 ├── bilge_9b_turkish_mmlu_finetune.ipynb     # QLoRA fine-tuning & Hugging Face upload notebook
 ├── requirements.txt                         # Python dependencies
 ├── README.md                                # Bilingual documentation (EN / TR)
@@ -101,6 +105,7 @@ Bu depo, TÜBİTAK BİLGEM tarafından geliştirilen **`BILGEM-AI/Bilge-9B-base`
 - **Unsloth ve PEFT Desteği:** CUDA GPU bulunan ortamlarda öncelikli olarak `Unsloth` (4-bit) ile modeli yükler; gerekirse `Transformers + PEFT` yoluna otomatik geçiş yapar.
 - **Güvenli GPU Olmayan Ortam Desteği:** CUDA ekran kartı olmayan cihazlarda `POST /api/solve` uç noktası güvenli **Demo / Önizleme** modunda gerçekçi yanıt ve istem önizlemesi döndürür.
 - **Sürükle-Bırak Dosya Yükleme ve Tek Alandan Giriş:** Şıklı soruyu doğrudan yapıştırabilir veya `.txt` / `.json` soru dosyalarını sürükleyip bırakabilirsiniz (`POST /api/upload`).
+- **Toplu Test ve Skor Analizi (Benchmark):** Cevap anahtarlı `.json` test seti yükleyebilir veya hazır **20 Soruluk Örnek Tarih Testi** (`sample_tarih_20.json`) ile başarı oranını (%), doğru/yanlış sayılarını, ortalama yanıt süresini ve soru bazlı Doğru/Yanlış tablosunu ölçebilirsiniz (`POST /api/benchmark`).
 - **Tek Tıkla Hazır Türkçe Sınav Örnekleri:** Tarih, Matematik, Edebiyat ve Fizik alanlarından hazır örnek soruları tek tıkla editöre aktarır.
 
 ### Kurulum ve Çalıştırma
