@@ -889,6 +889,164 @@ pre {
   color: var(--text-muted);
 }
 
+/* Şık Karşılaştırma Seçicileri ve Kartı */
+.compare-selectors {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--bg-page);
+  border: 1px solid var(--border);
+}
+
+.selector-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.selector-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.letter-pills {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.letter-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.letter-btn:hover {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+
+.letter-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.comparison-card {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--bg-page);
+  border: 1px solid var(--border);
+}
+
+.cmp-cell {
+  background: #ffffff;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cmp-title {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.cmp-val {
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.cmp-val--ok {
+  color: var(--green-text);
+}
+
+.cmp-val--err {
+  color: var(--red-text);
+}
+
+.choice-row {
+  justify-content: space-between;
+  align-items: center;
+}
+
+.choice-main {
+  display: flex;
+  gap: 8px;
+}
+
+.choice-tags {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.mini-tag {
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+}
+
+.mini-tag--user {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.mini-tag--truth {
+  background: var(--green-bg);
+  color: var(--green-text);
+}
+
+.bench-detail-row td {
+  background: #f8fafc;
+  padding: 12px 14px;
+}
+
+.bench-detail-box {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  font-size: 0.84rem;
+}
+
+.bench-detail-panel {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+}
+
+.bench-detail-title {
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: var(--primary-dark);
+  text-transform: uppercase;
+  margin-bottom: 6px;
+}
+
 /* API Bağlantı Ayarı Butonu ve Modalı */
 .btn-api-setting {
   display: inline-flex;

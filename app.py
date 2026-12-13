@@ -181,6 +181,8 @@ class SolveRequest(BaseModel):
     max_new_tokens: int = Field(default=192, ge=16, le=512)
     temperature: float = Field(default=0.1, ge=0.0, le=1.5)
     top_p: float = Field(default=0.9, ge=0.1, le=1.0)
+    user_choice: str | None = Field(default=None, description="Kullanıcının kendi seçtiği şık (A-E)")
+    correct_choice: str | None = Field(default=None, description="Bilinen doğru cevap anahtarı (A-E)")
     hf_token: str | None = Field(default=None, description="Opsiyonel kullanıcı HF_TOKEN değeri")
     hf_endpoint_url: str | None = Field(default=None, description="Opsiyonel özel Inference Endpoint URL")
 
@@ -512,7 +514,7 @@ def parse_choices(question_text: str) -> dict[str, str]:
     """Extract A-E options from a pasted or uploaded question block."""
     choices: dict[str, str] = {}
     for line in question_text.splitlines():
-        match = re.match(r"^\s*([A-Ea-e])[\)\.\:\-]\s+(.+)$", line.strip())
+        match = re.match(r"^\s*\(?([A-Ea-e])\)?\s*[\)\.\:\-]\s*(.+)$", line.strip())
         if match:
             choices[match.group(1).upper()] = match.group(2).strip()
     return choices
@@ -527,17 +529,56 @@ def build_prompt(question_text: str) -> str:
     )
 
 
-def extract_predicted_choice(response_text: str) -> str | None:
-    """Extract the leading choice letter (A-E) from model output."""
+def extract_predicted_choice(
+    response_text: str,
+    parsed_choices: dict[str, str] | None = None,
+) -> str | None:
+    """Extract predicted choice letter (A-E) via regex or matching option text."""
     patterns = (
-        r"(?:Doğru\s*Cevap|Cevap|Yanıt)\s*[:\-]?\s*\**\s*([A-E])\b",
-        r"^\s*\**\s*([A-E])(?:[\)\.\:\s]|$)",
+        r"(?:Doğru\s*Cevap|Cevap|Yanıt)\s*[:\-]?\s*\(?\**\s*([A-E])\b",
+        r"^\s*\(?\**\s*([A-E])\s*\)?(?:[\)\.\:\s\-]|$)",
+        r"\b([A-E])\s+(?:şıkkı|seçeneği|şıkları)\b",
     )
     for pattern in patterns:
         match = re.search(pattern, response_text, flags=re.IGNORECASE | re.MULTILINE)
         if match:
             return match.group(1).upper()
+
+    if parsed_choices:
+        normalized_resp = _normalize_text(response_text)
+        matched_letters = [
+            letter
+            for letter, option_text in parsed_choices.items()
+            if len(_normalize_text(option_text)) >= 2 and _normalize_text(option_text) in normalized_resp
+        ]
+        if len(matched_letters) == 1:
+            return matched_letters[0]
     return None
+
+
+def _normalize_choice_letter(value: str | None) -> str | None:
+    if not value:
+        return None
+    cleaned = value.strip().upper()
+    return cleaned if cleaned in CHOICE_LETTERS else None
+
+
+def _build_comparison(
+    predicted_choice: str | None,
+    user_choice: str | None,
+    correct_choice: str | None,
+) -> dict[str, Any]:
+    u = _normalize_choice_letter(user_choice)
+    c = _normalize_choice_letter(correct_choice)
+    p = _normalize_choice_letter(predicted_choice)
+    return {
+        "user_choice": u,
+        "correct_choice": c,
+        "predicted_choice": p,
+        "user_matches_model": (u == p) if (u and p) else None,
+        "user_is_correct": (u == c) if (u and c) else None,
+        "model_is_correct": (p == c) if (p and c) else None,
+    }
 
 
 def _run_live_generation(prompt: str, max_new_tokens: int, temperature: float, top_p: float) -> str:
@@ -762,6 +803,7 @@ async def get_examples() -> dict[str, Any]:
                 "category": item.category,
                 "title": item.title,
                 "question": item.question,
+                "answer": item.demo_choice,
             }
             for item in EXAM_EXAMPLES
         ]
@@ -794,6 +836,7 @@ async def upload_question_file(file: UploadFile = File(...)) -> dict[str, Any]:
             "filename": filename,
             "question_text": raw_text,
             "questions": [raw_text],
+            "answers": [None],
             "question_count": 1,
             "message": f"{filename} yüklendi.",
         }
@@ -805,20 +848,30 @@ async def upload_question_file(file: UploadFile = File(...)) -> dict[str, Any]:
 
     if isinstance(parsed, dict):
         formatted = _format_json_record(parsed)
+        ans = _extract_ground_truth(parsed)
         return {
             "filename": filename,
             "question_text": formatted,
             "questions": [formatted],
+            "answers": [ans],
             "question_count": 1,
             "message": f"{filename} yüklendi.",
         }
 
     if isinstance(parsed, list) and parsed:
-        questions = [
-            _format_json_record(item) if isinstance(item, dict) else str(item).strip()
-            for item in parsed
-        ]
-        questions = [q for q in questions if q]
+        questions: list[str] = []
+        answers: list[str | None] = []
+        for item in parsed:
+            if isinstance(item, dict):
+                q_text = _format_json_record(item)
+                if q_text:
+                    questions.append(q_text)
+                    answers.append(_extract_ground_truth(item))
+            else:
+                q_text = str(item).strip()
+                if q_text:
+                    questions.append(q_text)
+                    answers.append(None)
         if not questions:
             raise HTTPException(status_code=400, detail="JSON listesinde geçerli soru bulunamadı.")
         extra = f" ({len(questions)} soru)" if len(questions) > 1 else ""
@@ -826,6 +879,7 @@ async def upload_question_file(file: UploadFile = File(...)) -> dict[str, Any]:
             "filename": filename,
             "question_text": questions[0],
             "questions": questions,
+            "answers": answers,
             "question_count": len(questions),
             "message": f"{filename} yüklendi{extra}.",
         }
@@ -857,15 +911,17 @@ async def solve_question(payload: SolveRequest) -> dict[str, Any]:
             temperature=payload.temperature,
             top_p=payload.top_p,
         )
+        predicted = extract_predicted_choice(answer_text, parsed_choices)
         return {
             "mode": "cloud",
-            "predicted_choice": extract_predicted_choice(answer_text),
+            "predicted_choice": predicted,
             "answer": answer_text,
             "prompt": prompt,
             "parsed_choices": parsed_choices,
+            "comparison": _build_comparison(predicted, payload.user_choice, payload.correct_choice),
             "latency_ms": round((time.perf_counter() - started) * 1000, 1),
-            "device_label": "HF Bulut API",
-            "backend": "hf-inference-api",
+            "device_label": "Bulut API",
+            "backend": "cloud-endpoint",
             "notice": None,
         }
 
@@ -881,12 +937,14 @@ async def solve_question(payload: SolveRequest) -> dict[str, Any]:
             if not answer_text:
                 answer_text = "Model boş yanıt üretti. Maksimum token değerini artırarak tekrar deneyin."
 
+            predicted = extract_predicted_choice(answer_text, parsed_choices)
             return {
                 "mode": "live",
-                "predicted_choice": extract_predicted_choice(answer_text),
+                "predicted_choice": predicted,
                 "answer": answer_text,
                 "prompt": prompt,
                 "parsed_choices": parsed_choices,
+                "comparison": _build_comparison(predicted, payload.user_choice, payload.correct_choice),
                 "latency_ms": round((time.perf_counter() - started) * 1000, 1),
                 "device_label": MODEL_STATE.device_label,
                 "backend": MODEL_STATE.backend,
@@ -897,6 +955,7 @@ async def solve_question(payload: SolveRequest) -> dict[str, Any]:
 
     # 3. Safe Demo Preview Fallback
     result = _build_demo_response(question_text, prompt, parsed_choices)
+    result["comparison"] = _build_comparison(result.get("predicted_choice"), payload.user_choice, payload.correct_choice)
     result["latency_ms"] = round((time.perf_counter() - started) * 1000, 1)
     result["device_label"] = MODEL_STATE.device_label
     result["backend"] = MODEL_STATE.backend
@@ -1029,6 +1088,7 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
     total_count = len(scorable_items)
 
     for item in scorable_items:
+        item_choices = parse_choices(item["formatted_question"])
         if is_cloud:
             started = time.perf_counter()
             prompt = build_prompt(item["formatted_question"])
@@ -1040,7 +1100,7 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
                 temperature=temperature,
                 top_p=top_p,
             )
-            predicted = extract_predicted_choice(raw_answer) or "-"
+            predicted = extract_predicted_choice(raw_answer, item_choices) or "-"
             latency_ms = round((time.perf_counter() - started) * 1000, 1)
         elif is_local_live:
             started = time.perf_counter()
@@ -1051,10 +1111,12 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
                 temperature=temperature,
                 top_p=top_p,
             )
-            predicted = extract_predicted_choice(raw_answer) or "-"
+            predicted = extract_predicted_choice(raw_answer, item_choices) or "-"
             latency_ms = round((time.perf_counter() - started) * 1000, 1)
         else:
             predicted, latency_ms = _simulate_benchmark_prediction(item, total_count)
+            chosen_text = item_choices.get(predicted, "")
+            raw_answer = f"{predicted}) {chosen_text}".strip()
 
         is_correct = predicted == item["correct_choice"]
         results.append(
@@ -1062,6 +1124,8 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
                 "index": item["index"],
                 "topic": item["topic"],
                 "question_preview": item["question_preview"],
+                "full_question": item["formatted_question"],
+                "model_answer": raw_answer,
                 "predicted_choice": predicted,
                 "correct_choice": item["correct_choice"],
                 "is_correct": is_correct,

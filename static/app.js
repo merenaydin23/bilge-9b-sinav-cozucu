@@ -51,10 +51,13 @@
   const resultNotice = document.getElementById("result-notice");
   const predictedBox = document.getElementById("predicted-box");
   const predictedLetter = document.getElementById("predicted-letter");
+  const comparisonCard = document.getElementById("comparison-card");
   const answerText = document.getElementById("answer-text");
   const choicesPreview = document.getElementById("choices-preview");
   const promptPreview = document.getElementById("prompt-preview");
   const examplesGrid = document.getElementById("examples-grid");
+  const userChoicePills = document.getElementById("user-choice-pills");
+  const correctChoicePills = document.getElementById("correct-choice-pills");
 
   // Benchmark Tab
   const benchDropzone = document.getElementById("bench-dropzone");
@@ -81,7 +84,30 @@
   const kpiLatency = document.getElementById("kpi-latency");
 
   let uploadedQuestions = [];
+  let uploadedAnswers = [];
   let uploadedIndex = 0;
+  let selectedUserChoice = null;
+  let selectedCorrectChoice = null;
+
+  function setLetterPill(container, letter) {
+    container.querySelectorAll(".letter-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.letter === letter);
+    });
+  }
+
+  userChoicePills.querySelectorAll(".letter-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      selectedUserChoice = selectedUserChoice === btn.dataset.letter ? null : btn.dataset.letter;
+      setLetterPill(userChoicePills, selectedUserChoice);
+    });
+  });
+
+  correctChoicePills.querySelectorAll(".letter-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      selectedCorrectChoice = selectedCorrectChoice === btn.dataset.letter ? null : btn.dataset.letter;
+      setLetterPill(correctChoicePills, selectedCorrectChoice);
+    });
+  });
 
   let benchmarkSource = null; // { type: "sample" } | { type: "file", file: File }
   let lastBenchmarkRows = [];
@@ -174,6 +200,9 @@
         btn.classList.add("active");
         questionInput.value = item.question;
         uploadedQuestions = [];
+        uploadedAnswers = [];
+        selectedCorrectChoice = item.answer || null;
+        setLetterPill(correctChoicePills, selectedCorrectChoice);
         uploadFeedback.classList.add("hidden");
         questionInput.focus();
       });
@@ -196,8 +225,11 @@
       if (!res.ok) throw new Error(data.detail || "Yükleme başarısız.");
 
       uploadedQuestions = data.questions || [data.question_text];
+      uploadedAnswers = data.answers || [];
       uploadedIndex = 0;
       questionInput.value = uploadedQuestions[0] || "";
+      selectedCorrectChoice = uploadedAnswers[0] || null;
+      setLetterPill(correctChoicePills, selectedCorrectChoice);
       uploadMessage.textContent = data.message;
 
       if (uploadedQuestions.length > 1) {
@@ -237,6 +269,8 @@
           max_new_tokens: Number(maxTokensSlider.value),
           temperature: Number(tempSlider.value),
           top_p: Number(topPSlider.value),
+          user_choice: selectedUserChoice,
+          correct_choice: selectedCorrectChoice,
           hf_token: cloud.token || null,
           hf_endpoint_url: cloud.endpointUrl || null,
         }),
@@ -265,6 +299,60 @@
         predictedBox.classList.add("hidden");
       }
 
+      const cmp = data.comparison || {};
+      if (cmp.user_choice || cmp.correct_choice) {
+        const modelStatus =
+          cmp.model_is_correct === true
+            ? `${cmp.predicted_choice || "-"} (Doğru)`
+            : cmp.model_is_correct === false
+              ? `${cmp.predicted_choice || "-"} (Yanlış)`
+              : cmp.predicted_choice || "-";
+        const modelCls =
+          cmp.model_is_correct === true ? "cmp-val--ok" : cmp.model_is_correct === false ? "cmp-val--err" : "";
+
+        const userStatus =
+          cmp.user_is_correct === true
+            ? `${cmp.user_choice} (Doğru)`
+            : cmp.user_is_correct === false
+              ? `${cmp.user_choice} (Yanlış)`
+              : cmp.user_choice || "Seçilmedi";
+        const userCls =
+          cmp.user_is_correct === true ? "cmp-val--ok" : cmp.user_is_correct === false ? "cmp-val--err" : "";
+
+        const thirdTitle = cmp.correct_choice ? "Cevap Anahtarı" : "Eşleşme";
+        const thirdVal = cmp.correct_choice
+          ? cmp.correct_choice
+          : cmp.user_matches_model === true
+            ? "Aynı Şık"
+            : cmp.user_matches_model === false
+              ? "Farklı Şık"
+              : "-";
+        const thirdCls =
+          !cmp.correct_choice && cmp.user_matches_model === true
+            ? "cmp-val--ok"
+            : !cmp.correct_choice && cmp.user_matches_model === false
+              ? "cmp-val--err"
+              : "";
+
+        comparisonCard.innerHTML = `
+          <div class="cmp-cell">
+            <span class="cmp-title">Modelin Tahmini</span>
+            <span class="cmp-val ${modelCls}">${escapeHtml(modelStatus)}</span>
+          </div>
+          <div class="cmp-cell">
+            <span class="cmp-title">Senin Şıkkın</span>
+            <span class="cmp-val ${userCls}">${escapeHtml(userStatus)}</span>
+          </div>
+          <div class="cmp-cell">
+            <span class="cmp-title">${thirdTitle}</span>
+            <span class="cmp-val ${thirdCls}">${escapeHtml(thirdVal)}</span>
+          </div>
+        `;
+        comparisonCard.classList.remove("hidden");
+      } else {
+        comparisonCard.classList.add("hidden");
+      }
+
       answerText.textContent = data.answer || "";
       promptPreview.textContent = data.prompt || "";
 
@@ -282,7 +370,16 @@
           const row = document.createElement("div");
           row.className = "choice-row";
           if (data.predicted_choice === key) row.classList.add("choice-row--active");
-          row.innerHTML = `<strong>${escapeHtml(key)})</strong><span>${escapeHtml(text)}</span>`;
+
+          const tags = [];
+          if (data.predicted_choice === key) tags.push(`<span class="mini-tag">Model</span>`);
+          if (cmp.user_choice === key) tags.push(`<span class="mini-tag mini-tag--user">Sen</span>`);
+          if (cmp.correct_choice === key) tags.push(`<span class="mini-tag mini-tag--truth">Doğru</span>`);
+
+          row.innerHTML = `
+            <div class="choice-main"><strong>${escapeHtml(key)})</strong><span>${escapeHtml(text)}</span></div>
+            <div class="choice-tags">${tags.join("")}</div>
+          `;
           choicesPreview.appendChild(row);
         });
         choicesPreview.classList.remove("hidden");
@@ -426,8 +523,32 @@
         <td><span class="choice-chip">${escapeHtml(row.correct_choice)}</span></td>
         <td>${row.latency_ms} ms</td>
         <td><span class="status-badge ${badgeClass}">${badgeLabel}</span></td>
+        <td><button type="button" class="btn btn-xs bench-detail-toggle">Detay</button></td>
       `;
+
+      const detailTr = document.createElement("tr");
+      detailTr.className = "bench-detail-row hidden";
+      detailTr.innerHTML = `
+        <td colspan="8">
+          <div class="bench-detail-box">
+            <div class="bench-detail-panel">
+              <div class="bench-detail-title">Soru ve Seçenekler</div>
+              <div>${escapeHtml(row.full_question || row.question_preview)}</div>
+            </div>
+            <div class="bench-detail-panel">
+              <div class="bench-detail-title">Modelin Ham Yanıtı vs Cevap Anahtarı (${escapeHtml(row.correct_choice)})</div>
+              <div>${escapeHtml(row.model_answer || row.predicted_choice)}</div>
+            </div>
+          </div>
+        </td>
+      `;
+
+      tr.querySelector(".bench-detail-toggle").addEventListener("click", () => {
+        detailTr.classList.toggle("hidden");
+      });
+
       benchTableBody.appendChild(tr);
+      benchTableBody.appendChild(detailTr);
     });
   }
 
@@ -458,6 +579,8 @@
     if (uploadedIndex > 0) {
       uploadedIndex -= 1;
       questionInput.value = uploadedQuestions[uploadedIndex];
+      selectedCorrectChoice = uploadedAnswers[uploadedIndex] || null;
+      setLetterPill(correctChoicePills, selectedCorrectChoice);
       updateMultiNav();
     }
   });
@@ -465,6 +588,8 @@
     if (uploadedIndex < uploadedQuestions.length - 1) {
       uploadedIndex += 1;
       questionInput.value = uploadedQuestions[uploadedIndex];
+      selectedCorrectChoice = uploadedAnswers[uploadedIndex] || null;
+      setLetterPill(correctChoicePills, selectedCorrectChoice);
       updateMultiNav();
     }
   });
@@ -480,8 +605,14 @@
   clearBtn.addEventListener("click", () => {
     questionInput.value = "";
     uploadedQuestions = [];
+    uploadedAnswers = [];
+    selectedUserChoice = null;
+    selectedCorrectChoice = null;
+    setLetterPill(userChoicePills, null);
+    setLetterPill(correctChoicePills, null);
     uploadFeedback.classList.add("hidden");
     resultContent.classList.add("hidden");
+    comparisonCard.classList.add("hidden");
     resultEmpty.classList.remove("hidden");
     copyBtn.classList.add("hidden");
     document.querySelectorAll(".example-pill").forEach((el) => el.classList.remove("active"));

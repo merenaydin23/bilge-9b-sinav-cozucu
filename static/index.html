@@ -81,6 +81,29 @@
             placeholder="Soruyu ve A-E şıklarını buraya yapıştırın..."
           ></textarea>
 
+          <div class="compare-selectors">
+            <div class="selector-group">
+              <span class="selector-label">Senin Şıkkın:</span>
+              <div id="user-choice-pills" class="letter-pills" role="group" aria-label="Senin şıkkın">
+                <button type="button" class="letter-btn" data-letter="A">A</button>
+                <button type="button" class="letter-btn" data-letter="B">B</button>
+                <button type="button" class="letter-btn" data-letter="C">C</button>
+                <button type="button" class="letter-btn" data-letter="D">D</button>
+                <button type="button" class="letter-btn" data-letter="E">E</button>
+              </div>
+            </div>
+            <div class="selector-group">
+              <span class="selector-label">Cevap Anahtarı:</span>
+              <div id="correct-choice-pills" class="letter-pills" role="group" aria-label="Cevap anahtarı">
+                <button type="button" class="letter-btn" data-letter="A">A</button>
+                <button type="button" class="letter-btn" data-letter="B">B</button>
+                <button type="button" class="letter-btn" data-letter="C">C</button>
+                <button type="button" class="letter-btn" data-letter="D">D</button>
+                <button type="button" class="letter-btn" data-letter="E">E</button>
+              </div>
+            </div>
+          </div>
+
           <details class="compact-details">
             <summary>Model Ayarları</summary>
             <div class="params-grid">
@@ -130,6 +153,8 @@
               <span>Doğru Şık</span>
               <strong id="predicted-letter">-</strong>
             </div>
+
+            <div id="comparison-card" class="comparison-card hidden"></div>
 
             <div id="answer-text" class="answer-box"></div>
 
@@ -232,6 +257,7 @@
                   <th>Doğru Cevap</th>
                   <th>Süre</th>
                   <th>Durum</th>
+                  <th>Detay</th>
                 </tr>
               </thead>
               <tbody id="bench-table-body"></tbody>
