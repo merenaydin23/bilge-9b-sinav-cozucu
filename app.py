@@ -712,11 +712,14 @@ def _build_demo_response(question_text: str, prompt: str, parsed_choices: dict[s
 
 def _simulate_benchmark_prediction(item: dict[str, Any], total: int) -> tuple[str, float]:
     """Produce a deterministic Demo benchmark prediction when no cloud token or GPU is active."""
-    correct = item["correct_choice"] or "A"
-    idx = item["index"]
     digest = hashlib.sha256(item["formatted_question"].encode("utf-8")).digest()
     latency_ms = round(430.0 + (digest[0] / 255.0) * 210.0, 1)
 
+    correct = item.get("correct_choice")
+    if not correct:
+        return CHOICE_LETTERS[digest[0] % len(CHOICE_LETTERS)], latency_ms
+
+    idx = item["index"]
     if total >= 10:
         miss_interval = max(5, round(total / max(1, round(total * 0.15))))
         is_miss = (idx % miss_interval == 0)
@@ -1266,12 +1269,8 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
         if it["index"] in answer_overrides:
             it["correct_choice"] = answer_overrides[it["index"]]
 
-    scorable_items = [it for it in items if it["correct_choice"] is not None]
-    if not scorable_items:
-        raise HTTPException(
-            status_code=400,
-            detail="Cevap anahtarı boş görünüyor. Lütfen Optik Cevap Anahtarı üzerinden doğru şıkları işaretleyin.",
-        )
+    if not items:
+        raise HTTPException(status_code=400, detail="Test setinde geçerli soru bulunamadı.")
 
     cloud_token, endpoint_url = get_cloud_config(override_token, override_url)
     is_cloud = bool(cloud_token) or _is_custom_endpoint(endpoint_url)
@@ -1280,9 +1279,9 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
     )
 
     results: list[dict[str, Any]] = []
-    total_count = len(scorable_items)
+    total_count = len(items)
 
-    for item in scorable_items:
+    for item in items:
         item_choices = parse_choices(item["formatted_question"])
         if is_cloud:
             started = time.perf_counter()
@@ -1313,9 +1312,8 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
             chosen_text = item_choices.get(predicted, "")
             raw_answer = f"{predicted}) {chosen_text}".strip()
 
-        user_choice = user_answer_map.get(item["index"])
-        is_correct = predicted == item["correct_choice"]
-        user_is_correct = (user_choice == item["correct_choice"]) if user_choice else None
+        correct_choice = item["correct_choice"]
+        is_correct = (predicted == correct_choice) if correct_choice else None
         results.append(
             {
                 "index": item["index"],
@@ -1324,24 +1322,18 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
                 "full_question": item["formatted_question"],
                 "model_answer": raw_answer,
                 "predicted_choice": predicted,
-                "user_choice": user_choice,
-                "user_is_correct": user_is_correct,
-                "correct_choice": item["correct_choice"],
+                "correct_choice": correct_choice,
                 "is_correct": is_correct,
                 "latency_ms": latency_ms,
             }
         )
 
-    correct_count = sum(1 for r in results if r["is_correct"])
-    wrong_count = total_count - correct_count
-    accuracy_percent = round((correct_count / total_count) * 100, 1)
+    scored_rows = [r for r in results if r["correct_choice"]]
+    scored_count = len(scored_rows)
+    correct_count = sum(1 for r in scored_rows if r["is_correct"])
+    wrong_count = scored_count - correct_count
+    accuracy_percent = round((correct_count / scored_count) * 100, 1) if scored_count else None
     avg_latency_ms = round(sum(r["latency_ms"] for r in results) / total_count, 1)
-
-    user_answered_count = sum(1 for r in results if r["user_choice"])
-    user_correct_count = sum(1 for r in results if r["user_is_correct"]) if user_answered_count else None
-    user_accuracy_percent = (
-        round((user_correct_count / user_answered_count) * 100, 1) if user_answered_count and user_correct_count is not None else None
-    )
 
     if is_cloud:
         mode = "cloud"
@@ -1356,7 +1348,7 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
         device_label = MODEL_STATE.device_label
         notice = (
             f"Demo Simülasyon Modu: Bulut API veya CUDA GPU aktif olmadığı için {total_count} soruluk "
-            "örnek simülasyon gösteriliyor."
+            "örnek yanıtlar üretildi. Sağ sütundan cevap anahtarını girip anında puanlayabilirsiniz."
         )
 
     return {
@@ -1366,13 +1358,11 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
         "notice": notice,
         "summary": {
             "total_questions": total_count,
+            "scored_count": scored_count,
             "correct_count": correct_count,
             "wrong_count": wrong_count,
             "accuracy_percent": accuracy_percent,
             "avg_latency_ms": avg_latency_ms,
-            "user_answered_count": user_answered_count,
-            "user_correct_count": user_correct_count,
-            "user_accuracy_percent": user_accuracy_percent,
         },
         "results": results,
     }

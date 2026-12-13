@@ -77,26 +77,22 @@
   const benchStatusBar = document.getElementById("bench-status-bar");
   const benchStatusText = document.getElementById("bench-status-text");
 
-  const benchWorkspace = document.getElementById("bench-workspace");
+  const benchPreviewCard = document.getElementById("bench-preview-card");
   const benchQuestionsTitle = document.getElementById("bench-questions-title");
   const benchQuestionList = document.getElementById("bench-question-list");
 
-  const optModeBtns = document.querySelectorAll(".opt-mode-btn");
   const quickKeyInput = document.getElementById("quick-key-input");
   const applyQuickKeyBtn = document.getElementById("apply-quick-key-btn");
   const clearOpticalBtn = document.getElementById("clear-optical-btn");
   const opticalCountPill = document.getElementById("optical-count-pill");
-  const opticalGrid = document.getElementById("optical-grid");
 
   const runBenchBtn = document.getElementById("run-bench-btn");
   const benchBtnText = document.getElementById("bench-btn-text");
   const benchSpinner = document.getElementById("bench-spinner");
   const benchEmpty = document.getElementById("bench-empty");
   const benchResults = document.getElementById("bench-results");
-  const userVsModelBar = document.getElementById("user-vs-model-bar");
   const benchNotice = document.getElementById("bench-notice");
   const benchDatasetTitle = document.getElementById("bench-dataset-title");
-  const thUserChoice = document.getElementById("th-user-choice");
   const benchTableBody = document.getElementById("bench-table-body");
   const filterBtns = document.querySelectorAll(".filter-btn");
 
@@ -114,9 +110,7 @@
 
   let benchItems = [];
   let benchDatasetName = "Özel Test Seti";
-  let opticalMode = "truth"; // "truth" | "user"
   let answerKeyMap = {}; // { 1: "B", ... }
-  let userAnswerMap = {}; // { 1: "A", ... }
   let lastBenchmarkRows = [];
   let currentFilter = "all";
 
@@ -441,11 +435,11 @@
     return item.question || item.question_preview || "";
   }
 
-  function loadItemsIntoOpticalForm(items, datasetName) {
+  function loadItemsIntoBenchPreview(items, datasetName) {
     benchItems = items;
     benchDatasetName = datasetName;
     answerKeyMap = {};
-    userAnswerMap = {};
+    lastBenchmarkRows = [];
 
     items.forEach((item, i) => {
       const idx = item.index || i + 1;
@@ -457,115 +451,52 @@
     benchEmpty.classList.add("hidden");
     benchResults.classList.add("hidden");
     benchSourcePaste.classList.add("hidden");
-    benchWorkspace.classList.remove("hidden");
+    benchPreviewCard.classList.remove("hidden");
 
     benchFileBadge.textContent = `${items.length} Soru Hazır`;
     benchFileBadge.classList.remove("hidden");
-    benchQuestionsTitle.textContent = `Sorular (${items.length})`;
-
-    renderBenchWorkspace();
-  }
-
-  function renderBenchWorkspace() {
-    const activeMap = opticalMode === "truth" ? answerKeyMap : userAnswerMap;
-    const total = benchItems.length;
-    const truthFilled = Object.keys(answerKeyMap).length;
-    const userFilled = Object.keys(userAnswerMap).length;
-
-    opticalCountPill.textContent =
-      opticalMode === "truth" ? `${truthFilled} / ${total} Anahtar` : `${userFilled} / ${total} Senin Şıkkın`;
+    benchQuestionsTitle.textContent = `Yüklenen Sorular (${items.length})`;
+    runBenchBtn.disabled = items.length === 0;
 
     benchQuestionList.innerHTML = "";
-    opticalGrid.innerHTML = "";
-
-    benchItems.forEach((item, i) => {
+    items.forEach((item, i) => {
       const idx = item.index || i + 1;
       const truthVal = answerKeyMap[idx] || null;
-      const userVal = userAnswerMap[idx] || null;
-      const selected = activeMap[idx] || null;
-
-      // Left column: Question card
       const qCard = document.createElement("div");
       qCard.className = "bench-q-card";
-      const badges = [];
-      if (truthVal) badges.push(`<span class="mini-tag mini-tag--truth">Anahtar: ${truthVal}</span>`);
-      if (userVal) badges.push(`<span class="mini-tag mini-tag--user">Sen: ${userVal}</span>`);
-
       qCard.innerHTML = `
         <div class="bench-q-head">
           <span class="bench-q-num">Soru ${idx}${item.topic ? ` • ${escapeHtml(item.topic)}` : ""}</span>
-          <div class="bench-q-badges">${badges.join("")}</div>
+          <div class="bench-q-badges">
+            ${truthVal ? `<span class="mini-tag mini-tag--truth">Anahtar: ${truthVal}</span>` : ""}
+          </div>
         </div>
         <div class="bench-q-text">${escapeHtml(formatBenchQuestionCardText(item))}</div>
       `;
       benchQuestionList.appendChild(qCard);
-
-      // Right column: Optical row
-      const cell = document.createElement("div");
-      cell.className = "optical-item";
-
-      const numSpan = document.createElement("span");
-      numSpan.className = "optical-num";
-      numSpan.textContent = `${idx}.`;
-
-      const bubbles = document.createElement("div");
-      bubbles.className = "optical-bubbles";
-
-      LETTERS.forEach((letter) => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "opt-bubble";
-        if (selected === letter) {
-          b.classList.add(opticalMode === "truth" ? "selected-truth" : "selected-user");
-        }
-        b.textContent = letter;
-        b.addEventListener("click", () => {
-          if (activeMap[idx] === letter) {
-            delete activeMap[idx];
-          } else {
-            activeMap[idx] = letter;
-          }
-          renderBenchWorkspace();
-        });
-        bubbles.appendChild(b);
-      });
-
-      const meta = document.createElement("div");
-      meta.className = "optical-row-meta";
-      if (truthVal) meta.innerHTML += `<span class="mini-tag mini-tag--truth">${truthVal}</span>`;
-      if (userVal) meta.innerHTML += `<span class="mini-tag mini-tag--user">${userVal}</span>`;
-
-      cell.appendChild(numSpan);
-      cell.appendChild(bubbles);
-      cell.appendChild(meta);
-      opticalGrid.appendChild(cell);
     });
-
-    runBenchBtn.disabled = truthFilled === 0;
   }
 
   function applyQuickKeyString() {
     const raw = quickKeyInput.value.trim();
-    if (!raw || benchItems.length === 0) return;
+    if (!raw || lastBenchmarkRows.length === 0) return;
 
-    const targetMap = opticalMode === "truth" ? answerKeyMap : userAnswerMap;
     const pairMatches = [...raw.matchAll(/(\d{1,3})\s*[\-\:\.\)]\s*([A-Ea-e])/g)];
-
     if (pairMatches.length > 0) {
       pairMatches.forEach((m) => {
         const idx = Number(m[1]);
-        if (idx >= 1 && idx <= benchItems.length) {
-          targetMap[idx] = m[2].toUpperCase();
+        if (idx >= 1 && idx <= lastBenchmarkRows.length) {
+          answerKeyMap[idx] = m[2].toUpperCase();
         }
       });
     } else {
       const letters = raw.toUpperCase().match(/[A-E]/g) || [];
-      letters.slice(0, benchItems.length).forEach((letter, i) => {
-        const idx = benchItems[i].index || i + 1;
-        targetMap[idx] = letter;
+      letters.slice(0, lastBenchmarkRows.length).forEach((letter, i) => {
+        const idx = lastBenchmarkRows[i].index || i + 1;
+        answerKeyMap[idx] = letter;
       });
     }
-    renderBenchWorkspace();
+    refreshLiveBenchmarkScores();
   }
 
   async function loadSampleBenchmark() {
@@ -585,8 +516,8 @@
         answer: item.answer,
       }));
 
-      loadItemsIntoOpticalForm(normalized, data.filename);
-      benchStatusText.textContent = `${data.title} (${data.question_count} soru) yüklendi. Hazırsa sağ üstten "Testi Başlat" butonuna basın.`;
+      loadItemsIntoBenchPreview(normalized, data.filename);
+      benchStatusText.textContent = `${data.title} (${data.question_count} soru) yüklendi. Şimdi "Modeli Çalıştır" butonuna basın.`;
       benchStatusBar.classList.remove("hidden");
     } catch (err) {
       benchStatusBar.classList.remove("hidden");
@@ -610,8 +541,8 @@
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Dosya ayrıştırılamadı.");
 
-      loadItemsIntoOpticalForm(data.items, data.filename);
-      benchStatusText.textContent = `${data.filename} (${data.question_count} soru) yüklendi.`;
+      loadItemsIntoBenchPreview(data.items, data.filename);
+      benchStatusText.textContent = `${data.filename} (${data.question_count} soru) yüklendi. "Modeli Çalıştır" butonuna basın.`;
     } catch (err) {
       benchStatusText.textContent = `Hata: ${err.message}`;
     }
@@ -637,8 +568,8 @@
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Sorular ayrıştırılamadı.");
 
-      loadItemsIntoOpticalForm(data.items, `${data.question_count} Soruluk Test`);
-      benchStatusText.textContent = `${data.question_count} soru listelendi. Sağdaki Optik Cevap Anahtarından doğru şıkları girip Testi Başlat'a basın.`;
+      loadItemsIntoBenchPreview(data.items, `${data.question_count} Soruluk Test`);
+      benchStatusText.textContent = `${data.question_count} soru hazır. "Modeli Çalıştır"a basın; cevaplar gelince yanına cevap anahtarını girin.`;
     } catch (err) {
       benchStatusText.textContent = `Hata: ${err.message}`;
     } finally {
@@ -651,7 +582,7 @@
 
     runBenchBtn.disabled = true;
     loadSampleBtn.disabled = true;
-    benchBtnText.textContent = "Test Çalışıyor...";
+    benchBtnText.textContent = "Model Çözüyor...";
     benchSpinner.classList.remove("hidden");
 
     try {
@@ -662,8 +593,7 @@
         body: JSON.stringify({
           dataset_name: benchDatasetName,
           items: benchItems,
-          answer_key: answerKeyMap,
-          user_answers: Object.keys(userAnswerMap).length ? userAnswerMap : null,
+          answer_key: Object.keys(answerKeyMap).length ? answerKeyMap : null,
           max_new_tokens: 64,
           temperature: 0.0,
           hf_token: cloud.token || null,
@@ -671,16 +601,16 @@
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Benchmark başarısız oldu.");
+      if (!res.ok) throw new Error(data.detail || "Test çalıştırılamadı.");
 
       renderBenchmarkResults(data);
     } catch (err) {
       benchStatusBar.classList.remove("hidden");
       benchStatusText.textContent = `Hata: ${err.message}`;
     } finally {
-      runBenchBtn.disabled = Object.keys(answerKeyMap).length === 0;
+      runBenchBtn.disabled = benchItems.length === 0;
       loadSampleBtn.disabled = false;
-      benchBtnText.textContent = "Testi Başlat";
+      benchBtnText.textContent = "Modeli Çalıştır";
       benchSpinner.classList.add("hidden");
     }
   }
@@ -688,28 +618,11 @@
   function renderBenchmarkResults(data) {
     const s = data.summary;
     benchEmpty.classList.add("hidden");
+    benchPreviewCard.classList.add("hidden");
     benchResults.classList.remove("hidden");
 
-    kpiAccuracy.textContent = `%${s.accuracy_percent}`;
-    kpiBarFill.style.width = `${Math.min(100, Math.max(0, s.accuracy_percent))}%`;
-    kpiCorrect.textContent = String(s.correct_count);
-    kpiWrong.textContent = String(s.wrong_count);
     kpiLatency.textContent = `${s.avg_latency_ms} ms`;
-
-    const hasUser = Boolean(s.user_answered_count && s.user_answered_count > 0);
-    thUserChoice.classList.toggle("hidden", !hasUser);
-
-    if (hasUser) {
-      userVsModelBar.innerHTML = `
-        <span>Senin Başarın: <strong>%${s.user_accuracy_percent}</strong> (${s.user_correct_count} / ${s.user_answered_count} Doğru)</span>
-        <span>Model Başarısı: <strong>%${s.accuracy_percent}</strong> (${s.correct_count} / ${s.total_questions} Doğru)</span>
-      `;
-      userVsModelBar.classList.remove("hidden");
-    } else {
-      userVsModelBar.classList.add("hidden");
-    }
-
-    benchDatasetTitle.textContent = `${data.dataset_name} — Sonuçlar (${s.total_questions} Soru)`;
+    benchDatasetTitle.textContent = `${data.dataset_name} — Model Cevapları (${s.total_questions} Soru)`;
 
     if (data.notice) {
       benchNotice.textContent = data.notice;
@@ -719,48 +632,98 @@
     }
 
     lastBenchmarkRows = data.results || [];
+    lastBenchmarkRows.forEach((r) => {
+      if (r.correct_choice) {
+        answerKeyMap[r.index] = r.correct_choice;
+      }
+    });
+
     currentFilter = "all";
     filterBtns.forEach((b) => b.classList.toggle("active", b.dataset.filter === "all"));
-    renderBenchmarkTable(hasUser);
+    refreshLiveBenchmarkScores();
     benchResults.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
-  function renderBenchmarkTable(hasUserArg) {
-    const hasUser =
-      typeof hasUserArg === "boolean"
-        ? hasUserArg
-        : lastBenchmarkRows.some((r) => Boolean(r.user_choice));
+  function refreshLiveBenchmarkScores() {
+    const total = lastBenchmarkRows.length;
+    let scored = 0;
+    let correct = 0;
 
+    lastBenchmarkRows.forEach((row) => {
+      const truth = answerKeyMap[row.index] || null;
+      row.correct_choice = truth;
+      if (truth) {
+        scored += 1;
+        row.is_correct = row.predicted_choice === truth;
+        if (row.is_correct) correct += 1;
+      } else {
+        row.is_correct = null;
+      }
+    });
+
+    const wrong = scored - correct;
+    const pct = scored > 0 ? Math.round((correct / scored) * 1000) / 10 : null;
+
+    kpiAccuracy.textContent = pct !== null ? `%${pct}` : "Anahtar Girin";
+    kpiBarFill.style.width = pct !== null ? `${pct}%` : "0%";
+    kpiCorrect.textContent = String(correct);
+    kpiWrong.textContent = String(wrong);
+    opticalCountPill.textContent = `${scored} / ${total} Anahtar`;
+
+    renderBenchmarkTable();
+  }
+
+  function renderBenchmarkTable() {
     const filtered = lastBenchmarkRows.filter((row) => {
-      if (currentFilter === "correct") return row.is_correct;
-      if (currentFilter === "wrong") return !row.is_correct;
+      if (currentFilter === "correct") return row.is_correct === true;
+      if (currentFilter === "wrong") return row.is_correct === false;
       return true;
     });
 
-    const colCount = hasUser ? 8 : 7;
     benchTableBody.innerHTML = "";
     filtered.forEach((row) => {
       const tr = document.createElement("tr");
-      const badgeClass = row.is_correct ? "status-badge--ok" : "status-badge--err";
-      const badgeLabel = row.is_correct ? "Doğru" : "Yanlış";
-      const userCell = hasUser
-        ? `<td><span class="choice-chip choice-chip--user">${escapeHtml(row.user_choice || "-")}</span></td>`
-        : "";
+
+      let badgeHtml = `<span class="status-badge status-badge--pending">Bekliyor</span>`;
+      if (row.is_correct === true) {
+        badgeHtml = `<span class="status-badge status-badge--ok">Doğru</span>`;
+      } else if (row.is_correct === false) {
+        badgeHtml = `<span class="status-badge status-badge--err">Yanlış</span>`;
+      }
 
       tr.innerHTML = `
         <td><strong>${row.index}</strong></td>
         <td>${escapeHtml(row.question_preview)}</td>
-        <td><span class="choice-chip">${escapeHtml(row.predicted_choice)}</span></td>
-        ${userCell}
-        <td><span class="choice-chip">${escapeHtml(row.correct_choice)}</span></td>
-        <td><span class="status-badge ${badgeClass}">${badgeLabel}</span></td>
+        <td><span class="choice-chip choice-chip--model">${escapeHtml(row.predicted_choice)}</span></td>
+        <td><div class="row-key-pills"></div></td>
+        <td>${badgeHtml}</td>
         <td><button type="button" class="btn btn-xs bench-detail-toggle">Detay</button></td>
       `;
+
+      const pillsHost = tr.querySelector(".row-key-pills");
+      LETTERS.forEach((letter) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "opt-bubble";
+        if (answerKeyMap[row.index] === letter) {
+          b.classList.add("selected-truth");
+        }
+        b.textContent = letter;
+        b.addEventListener("click", () => {
+          if (answerKeyMap[row.index] === letter) {
+            delete answerKeyMap[row.index];
+          } else {
+            answerKeyMap[row.index] = letter;
+          }
+          refreshLiveBenchmarkScores();
+        });
+        pillsHost.appendChild(b);
+      });
 
       const detailTr = document.createElement("tr");
       detailTr.className = "bench-detail-row hidden";
       detailTr.innerHTML = `
-        <td colspan="${colCount}">
+        <td colspan="6">
           <div class="bench-detail-box">
             <div class="bench-detail-panel">
               <div class="bench-detail-title">Soru (${escapeHtml(row.topic)})</div>
@@ -880,14 +843,6 @@
   parsePasteBtn.addEventListener("click", prepareBenchmarkFromPaste);
   runBenchBtn.addEventListener("click", runBenchmark);
 
-  optModeBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      opticalMode = btn.dataset.optmode;
-      optModeBtns.forEach((b) => b.classList.toggle("active", b.dataset.optmode === opticalMode));
-      renderBenchWorkspace();
-    });
-  });
-
   applyQuickKeyBtn.addEventListener("click", applyQuickKeyString);
   quickKeyInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
@@ -897,13 +852,9 @@
   });
 
   clearOpticalBtn.addEventListener("click", () => {
-    if (opticalMode === "truth") {
-      answerKeyMap = {};
-    } else {
-      userAnswerMap = {};
-    }
+    answerKeyMap = {};
     quickKeyInput.value = "";
-    renderBenchWorkspace();
+    refreshLiveBenchmarkScores();
   });
 
   filterBtns.forEach((btn) => {

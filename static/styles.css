@@ -1153,12 +1153,38 @@ pre {
   color: var(--amber-text);
 }
 
+.choice-chip--model {
+  background: var(--primary-soft);
+  border-color: #7dd3fc;
+  color: var(--primary-dark);
+}
+
+.table-card .optical-quick-bar {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+
+.row-key-pills {
+  display: inline-flex;
+  gap: 4px;
+}
+
 .status-badge {
   display: inline-block;
   padding: 4px 10px;
   border-radius: 999px;
   font-size: 0.76rem;
   font-weight: 800;
+  white-space: nowrap;
+}
+
+.status-badge--pending {
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  border: 1px solid var(--border-soft);
 }
 
 .status-badge--ok {

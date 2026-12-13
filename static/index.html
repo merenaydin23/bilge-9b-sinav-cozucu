@@ -27,7 +27,7 @@
           Tekli Soru
         </button>
         <button type="button" id="tab-btn-benchmark" class="tab-btn" role="tab" aria-selected="false" data-tab="benchmark">
-          Toplu Test &amp; Optik Anahtar
+          Toplu Test &amp; Skor
         </button>
       </div>
 
@@ -198,7 +198,7 @@
         <div class="bench-top-run">
           <span id="bench-file-badge" class="chip-hint hidden">0 Soru</span>
           <button type="button" id="run-bench-btn" class="btn btn-primary" disabled>
-            <span id="bench-btn-text">Testi Başlat</span>
+            <span id="bench-btn-text">Modeli Çalıştır</span>
             <span id="bench-spinner" class="spinner hidden" aria-hidden="true"></span>
           </button>
         </div>
@@ -225,10 +225,10 @@
         <span id="bench-status-text"></span>
       </div>
 
-      <!-- Başlangıç Durumu (Test yüklenmeden önce) -->
+      <!-- Başlangıç Durumu -->
       <div id="bench-empty" class="card empty-box empty-box--wide">
         <div class="empty-title">Toplu Sınav Testi</div>
-        <div class="empty-sub">Hazır 20 soruluk Tarih testini yükleyin veya yukarıdan kendi sorularınızı ekleyin.</div>
+        <div class="empty-sub">Soruları yükleyip <strong>Modeli Çalıştır</strong>'a basın; model cevapları verdikten sonra yanına cevap anahtarını girip puanlayın.</div>
         <div class="empty-cta">
           <button type="button" id="empty-load-sample-btn" class="btn btn-primary">
             20 Soruluk Örnek Tarih Testini Yükle
@@ -236,48 +236,21 @@
         </div>
       </div>
 
-      <!-- Yüklenen Test Çalışma Alanı: Solda Sorular, Sağda Optik Form -->
-      <div id="bench-workspace" class="bench-workspace-grid hidden">
-        <div class="card panel">
-          <div class="panel-top">
-            <h2 id="bench-questions-title">Sorular (0)</h2>
-            <span class="panel-desc">Anahtar ve seçimlerin yanında görünür</span>
-          </div>
-          <div id="bench-question-list" class="bench-question-list"></div>
+      <!-- Yüklenen Sorular Önizleme (Model çalıştırılmadan önce) -->
+      <div id="bench-preview-card" class="card panel hidden">
+        <div class="panel-top">
+          <h2 id="bench-questions-title">Yüklenen Sorular (0)</h2>
+          <span class="panel-desc">Model çalıştırıldığında cevaplar ve anahtar girişi yan yana açılır</span>
         </div>
-
-        <div class="card panel">
-          <div class="panel-top">
-            <h2>Optik Cevap Anahtarı</h2>
-            <span id="optical-count-pill" class="chip-hint">0 / 0</span>
-          </div>
-
-          <div class="optical-mode-switch">
-            <button type="button" class="opt-mode-btn active" data-optmode="truth">Doğru Anahtar</button>
-            <button type="button" class="opt-mode-btn" data-optmode="user">Senin Şıkların (Opsiyonel)</button>
-          </div>
-
-          <div class="optical-quick-bar">
-            <input
-              id="quick-key-input"
-              type="text"
-              class="quick-key-input"
-              placeholder="Toplu gir: BCACDB... veya 1-B 2-C"
-            />
-            <button type="button" id="apply-quick-key-btn" class="btn btn-secondary btn-sm">Uygula</button>
-            <button type="button" id="clear-optical-btn" class="btn btn-xs">Sıfırla</button>
-          </div>
-
-          <div id="optical-grid" class="optical-list"></div>
-        </div>
+        <div id="bench-question-list" class="bench-question-list"></div>
       </div>
 
-      <!-- Skor Sonuçları -->
+      <!-- Model Cevapları + Yan Yana Cevap Anahtarı -->
       <div id="bench-results" class="bench-results hidden">
         <div class="kpi-grid kpi-grid--4">
           <div class="card kpi-card kpi-card--accent">
             <div class="kpi-label">Model Başarısı</div>
-            <div id="kpi-accuracy" class="kpi-value">%0</div>
+            <div id="kpi-accuracy" class="kpi-value">—</div>
             <div class="kpi-bar-track"><div id="kpi-bar-fill" class="kpi-bar-fill"></div></div>
           </div>
           <div class="card kpi-card kpi-card--green">
@@ -294,17 +267,28 @@
           </div>
         </div>
 
-        <div id="user-vs-model-bar" class="card user-vs-model-bar hidden"></div>
         <div id="bench-notice" class="notice-line hidden"></div>
 
         <div class="card table-card">
           <div class="table-toolbar">
-            <h2 id="bench-dataset-title">Sonuç Tablosu</h2>
+            <h2 id="bench-dataset-title">Model Cevapları &amp; Cevap Anahtarı</h2>
             <div class="filter-pills">
               <button type="button" class="filter-btn active" data-filter="all">Tümü</button>
               <button type="button" class="filter-btn" data-filter="correct">Doğrular</button>
               <button type="button" class="filter-btn" data-filter="wrong">Yanlışlar</button>
             </div>
+          </div>
+
+          <div class="optical-quick-bar">
+            <input
+              id="quick-key-input"
+              type="text"
+              class="quick-key-input"
+              placeholder="Hızlı Cevap Anahtarı: BCACDB... veya 1-B 2-C 3-A (Enter)"
+            />
+            <button type="button" id="apply-quick-key-btn" class="btn btn-secondary btn-sm">Anahtarı Uygula</button>
+            <button type="button" id="clear-optical-btn" class="btn btn-xs">Anahtarı Temizle</button>
+            <span id="optical-count-pill" class="chip-hint">0 / 0 Anahtar</span>
           </div>
 
           <div class="table-wrap">
@@ -313,9 +297,8 @@
                 <tr>
                   <th>#</th>
                   <th>Soru</th>
-                  <th>Model</th>
-                  <th id="th-user-choice" class="hidden">Sen</th>
-                  <th>Doğru Cevap</th>
+                  <th>Model Cevabı</th>
+                  <th>Cevap Anahtarı (Yanında İşaretle)</th>
                   <th>Sonuç</th>
                   <th>Detay</th>
                 </tr>
