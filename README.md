@@ -86,17 +86,16 @@ This repository delivers a FastAPI REST backend and a bespoke HTML/CSS/JavaScrip
 
 ```text
 bilge-9b-sinav-cozucu/
-├── app.py                                   # FastAPI REST API + HF Cloud / Unsloth / PEFT router
-├── sample_tarih_20.json                     # 20-question Turkish History benchmark set (KPSS/AYT)
-├── .env.example                             # Environment template (HF_TOKEN, HF_ENDPOINT_URL)
+├── app.py                  # FastAPI REST API + HF Cloud / Unsloth / PEFT router
+├── sample_tarih_20.json    # 20-question Turkish History benchmark set (KPSS/AYT)
+├── .env.example            # Environment template (HF_TOKEN, HF_ENDPOINT_URL)
 ├── static/
-│   ├── index.html                           # Minimal two-tab corporate HTML layout + API modal
-│   ├── styles.css                           # Ice-blue theme & high-contrast typography
-│   └── app.js                               # Frontend API client & benchmark table renderer
-├── bilge_9b_turkish_mmlu_finetune.ipynb     # QLoRA fine-tuning & Hugging Face upload notebook
-├── requirements.txt                         # Python dependencies
-├── README.md                                # Bilingual documentation (EN / TR)
-└── .gitignore                               # Secret, cache, and environment exclusions
+│   ├── index.html          # Minimal two-tab corporate HTML layout + API modal
+│   ├── styles.css          # Ice-blue theme & high-contrast typography
+│   └── app.js              # Frontend API client & benchmark table renderer
+├── requirements.txt        # Python dependencies
+├── README.md               # Bilingual documentation (EN / TR)
+└── .gitignore              # Secret, cache, and environment exclusions
 ```
 
 ---
@@ -125,16 +124,22 @@ Bu depo, TÜBİTAK BİLGEM tarafından geliştirilen **`BILGEM-AI/Bilge-9B-base`
    ```
 
 2. **Bağımlılıkları kurun:**
-   - Tam GPU çıkarımı için:
+   - Bulut API / Hafif web arayüzü için (yerel GPU gerekmez):
+     ```bash
+     pip install fastapi uvicorn[standard] python-multipart httpx python-dotenv
+     ```
+   - Tam yerel CUDA GPU çıkarımı için:
      ```bash
      pip install -r requirements.txt
      ```
-   - GPU kütüphaneleri olmadan yalnızca arayüz ve Demo testi için:
-     ```bash
-     pip install fastapi uvicorn[standard] python-multipart
-     ```
 
-3. **Sunucuyu başlatın:**
+3. **Hugging Face Bulut API yapılandırması (isteğe bağlı):**
+   ```bash
+   cp .env.example .env
+   # .env içine HF_TOKEN=hf_... değerini yazın (veya arayüzdeki "API Ayarı" penceresinden girin)
+   ```
+
+4. **Sunucuyu başlatın:**
    ```bash
    uvicorn app:app --reload
    ```
@@ -142,7 +147,7 @@ Bu depo, TÜBİTAK BİLGEM tarafından geliştirilen **`BILGEM-AI/Bilge-9B-base`
 
 ### Güvenlik Notu
 
-Eğitim defterlerini (`.ipynb`) paylaşmadan önce `hf_...` biçimindeki Hugging Face token'larını kaldırıp `"YOUR_HF_TOKEN"` veya ortam değişkeni (`os.getenv("HF_TOKEN")`) kullanın.
+Gerçek `HF_TOKEN` anahtarınızı yalnızca `.gitignore` ile dışlanan yerel `.env` dosyasında tutun; depo şablonu olarak [.env.example](.env.example) dosyasını kullanın.
 
 ---
 
