@@ -176,103 +176,109 @@
       </div>
     </section>
 
-    <!-- 2. SEKME: TOPLU TEST & OPTİK CEVAP ANAHTARI -->
+    <!-- 2. SEKME: TOPLU TEST & SKOR -->
     <section id="tab-benchmark" class="tab-panel" role="tabpanel">
-      <div class="card bench-setup-card">
-        <div class="bench-setup-head">
-          <div>
-            <h2>1. Test Setini Seç veya Yapıştır</h2>
-            <p class="panel-desc">10, 20 veya dilediğiniz sayıda soruyu dosya veya metin olarak ekleyin.</p>
-          </div>
-          <div class="source-tabs" role="tablist">
-            <button type="button" class="source-tab-btn active" data-source="file">Dosya (.json / .txt)</button>
-            <button type="button" class="source-tab-btn" data-source="paste">Metin Yapıştır (10+ Soru)</button>
-          </div>
-        </div>
-
-        <div id="bench-source-file" class="bench-source-row">
-          <div id="bench-dropzone" class="bench-drop" tabindex="0" role="button" aria-label="JSON veya TXT test seti yükle">
-            <input id="bench-file-input" type="file" accept=".json,.txt" hidden />
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M12 15V4M12 4L8 8M12 4L16 8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-              <path d="M4 16V18C4 19.1 4.9 20 6 20H18C19.1 20 20 19.1 20 18V16" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-            </svg>
-            <span id="bench-file-label"><strong>.json</strong> veya <strong>.txt</strong> test dosyası yükle</span>
-          </div>
-
+      <!-- Üst Aksiyon Çubuğu -->
+      <div class="card bench-top-bar">
+        <div class="bench-top-actions">
           <button type="button" id="load-sample-btn" class="btn btn-secondary">
-            20 Soruluk Örnek Tarih Testini Yükle
+            20 Soruluk Örnek Tarih Testi
+          </button>
+
+          <button type="button" id="bench-upload-btn" class="btn btn-secondary">
+            Dosya Seç (.json / .txt)
+          </button>
+          <input id="bench-file-input" type="file" accept=".json,.txt" hidden />
+
+          <button type="button" id="toggle-paste-btn" class="btn btn-secondary">
+            Soru Yapıştır (10+)
           </button>
         </div>
 
-        <div id="bench-source-paste" class="bench-paste-box hidden">
-          <textarea
-            id="bench-paste-input"
-            class="question-textarea question-textarea--compact"
-            rows="6"
-            placeholder="Numaralı çoklu soruları buraya yapıştırın:&#10;1. Birinci soru metni...&#10;A) ... B) ... C) ... D) ... E) ...&#10;&#10;2. İkinci soru metni...&#10;A) ... B) ..."
-          ></textarea>
-          <div class="bench-paste-actions">
-            <button type="button" id="parse-paste-btn" class="btn btn-secondary">Soruları Ayrıştır ve Optik Form Aç</button>
-          </div>
-        </div>
-
-        <div id="bench-status-bar" class="inline-bar hidden">
-          <span id="bench-status-text"></span>
-        </div>
-      </div>
-
-      <!-- Optik Cevap Anahtarı Kartı -->
-      <div id="optical-card" class="card optical-card hidden">
-        <div class="optical-head">
-          <div>
-            <h2>2. Optik Cevap Anahtarı &amp; Şıkların</h2>
-            <p id="optical-subtitle" class="panel-desc">Doğru cevapları işaretleyin veya hızlı kod girin.</p>
-          </div>
-          <div class="optical-mode-switch">
-            <button type="button" class="opt-mode-btn active" data-optmode="truth">Cevap Anahtarı</button>
-            <button type="button" class="opt-mode-btn" data-optmode="user">Senin Şıkların (İsteğe Bağlı)</button>
-          </div>
-        </div>
-
-        <div class="optical-quick-bar">
-          <input
-            id="quick-key-input"
-            type="text"
-            class="quick-key-input"
-            placeholder="Hızlı giriş: örn. BCACDBCDCD veya 1-B 2-C 3-A ..."
-          />
-          <button type="button" id="apply-quick-key-btn" class="btn btn-secondary btn-sm">Uygula</button>
-          <button type="button" id="clear-optical-btn" class="btn btn-xs">Sıfırla</button>
-          <span id="optical-count-pill" class="chip-hint">0 / 0 İşaretli</span>
-        </div>
-
-        <div id="optical-grid" class="optical-grid"></div>
-
-        <div class="optical-footer">
+        <div class="bench-top-run">
+          <span id="bench-file-badge" class="chip-hint hidden">0 Soru</span>
           <button type="button" id="run-bench-btn" class="btn btn-primary" disabled>
-            <span id="bench-btn-text">Testi Başlat &amp; Skorla</span>
+            <span id="bench-btn-text">Testi Başlat</span>
             <span id="bench-spinner" class="spinner hidden" aria-hidden="true"></span>
           </button>
         </div>
       </div>
 
-      <div id="bench-empty" class="card empty-box empty-box--wide">
-        <div class="empty-circle" aria-hidden="true">%</div>
-        <div class="empty-title">Toplu Test ve Optik Karşılaştırma</div>
-        <div class="empty-sub">Örnek 20 soruluk Tarih testini yükleyin ya da 10 sorunuzu yapıştırıp <strong>Optik Cevap Anahtarı</strong> üzerinden skorlayın.</div>
+      <!-- Yapıştırma Kutusu (İsteğe bağlı açılır) -->
+      <div id="bench-source-paste" class="card bench-paste-card hidden">
+        <div class="panel-top">
+          <h2>Çoklu Soru Yapıştır</h2>
+          <button type="button" id="close-paste-btn" class="btn btn-xs">Kapat</button>
+        </div>
+        <textarea
+          id="bench-paste-input"
+          class="question-textarea question-textarea--compact"
+          rows="6"
+          placeholder="Numaralı soruları buraya yapıştırın:&#10;1. Birinci soru metni...&#10;A) ... B) ... C) ... D) ... E) ...&#10;&#10;2. İkinci soru metni...&#10;A) ... B) ..."
+        ></textarea>
+        <div class="bench-paste-actions">
+          <button type="button" id="parse-paste-btn" class="btn btn-primary">Soruları Listele</button>
+        </div>
       </div>
 
+      <div id="bench-status-bar" class="inline-bar hidden">
+        <span id="bench-status-text"></span>
+      </div>
+
+      <!-- Başlangıç Durumu (Test yüklenmeden önce) -->
+      <div id="bench-empty" class="card empty-box empty-box--wide">
+        <div class="empty-title">Toplu Sınav Testi</div>
+        <div class="empty-sub">Hazır 20 soruluk Tarih testini yükleyin veya yukarıdan kendi sorularınızı ekleyin.</div>
+        <div class="empty-cta">
+          <button type="button" id="empty-load-sample-btn" class="btn btn-primary">
+            20 Soruluk Örnek Tarih Testini Yükle
+          </button>
+        </div>
+      </div>
+
+      <!-- Yüklenen Test Çalışma Alanı: Solda Sorular, Sağda Optik Form -->
+      <div id="bench-workspace" class="bench-workspace-grid hidden">
+        <div class="card panel">
+          <div class="panel-top">
+            <h2 id="bench-questions-title">Sorular (0)</h2>
+            <span class="panel-desc">Anahtar ve seçimlerin yanında görünür</span>
+          </div>
+          <div id="bench-question-list" class="bench-question-list"></div>
+        </div>
+
+        <div class="card panel">
+          <div class="panel-top">
+            <h2>Optik Cevap Anahtarı</h2>
+            <span id="optical-count-pill" class="chip-hint">0 / 0</span>
+          </div>
+
+          <div class="optical-mode-switch">
+            <button type="button" class="opt-mode-btn active" data-optmode="truth">Doğru Anahtar</button>
+            <button type="button" class="opt-mode-btn" data-optmode="user">Senin Şıkların (Opsiyonel)</button>
+          </div>
+
+          <div class="optical-quick-bar">
+            <input
+              id="quick-key-input"
+              type="text"
+              class="quick-key-input"
+              placeholder="Toplu gir: BCACDB... veya 1-B 2-C"
+            />
+            <button type="button" id="apply-quick-key-btn" class="btn btn-secondary btn-sm">Uygula</button>
+            <button type="button" id="clear-optical-btn" class="btn btn-xs">Sıfırla</button>
+          </div>
+
+          <div id="optical-grid" class="optical-list"></div>
+        </div>
+      </div>
+
+      <!-- Skor Sonuçları -->
       <div id="bench-results" class="bench-results hidden">
-        <div class="kpi-grid">
+        <div class="kpi-grid kpi-grid--4">
           <div class="card kpi-card kpi-card--accent">
             <div class="kpi-label">Model Başarısı</div>
             <div id="kpi-accuracy" class="kpi-value">%0</div>
             <div class="kpi-bar-track"><div id="kpi-bar-fill" class="kpi-bar-fill"></div></div>
-          </div>
-          <div class="card kpi-card">
-            <div class="kpi-label">Toplam Soru</div>
-            <div id="kpi-total" class="kpi-value">0</div>
           </div>
           <div class="card kpi-card kpi-card--green">
             <div class="kpi-label">Doğru</div>
@@ -306,13 +312,11 @@
               <thead>
                 <tr>
                   <th>#</th>
-                  <th>Konu</th>
                   <th>Soru</th>
                   <th>Model</th>
                   <th id="th-user-choice" class="hidden">Sen</th>
-                  <th>Anahtar</th>
-                  <th>Süre</th>
-                  <th>Durum</th>
+                  <th>Doğru Cevap</th>
+                  <th>Sonuç</th>
                   <th>Detay</th>
                 </tr>
               </thead>
