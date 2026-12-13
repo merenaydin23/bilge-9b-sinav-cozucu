@@ -19,8 +19,8 @@ This repository delivers a FastAPI REST backend and a bespoke HTML/CSS/JavaScrip
 ### Key Features
 
 - **FastAPI + Custom Static Frontend:** Single-command server (`uvicorn app:app --reload`) serving both the REST API and the institutional ice-blue web interface from `static/`.
-- **Unsloth & PEFT Inference Pipeline:** Prioritizes `unsloth.FastLanguageModel` (4-bit) on CUDA GPUs and automatically falls back to `transformers` + `peft` when needed.
-- **Safe CPU / No-GPU Fallback:** Wrapped in `try-except` hardware checks; on CPU-only devices, `POST /api/solve` returns realistic Demo / Preview responses and prompt previews without crashing.
+- **Cloud Inference Without Local GPU (`HF_TOKEN`):** Reads `HF_TOKEN` and `HF_ENDPOINT_URL` from `.env` (or the UI's **API Ayarı** modal) to run live inference via Hugging Face Inference API, returning clear Turkish error messages for invalid keys or loading (`503`) states.
+- **Unsloth & PEFT Local GPU Pipeline:** Falls back to local CUDA inference (`unsloth` or `transformers` + `peft`) when no cloud token is set, and safely switches to Demo / Preview mode on CPU-only devices.
 - **Flexible Question Input & Drag-and-Drop Upload:** Paste questions with `A`–`E` options into a single text area or drag-and-drop `.txt` / `.json` question files (`POST /api/upload`, including multi-question JSON navigation).
 - **Batch Benchmark & Scoring Mode (`POST /api/benchmark`):** Upload a JSON exam set with an answer key (`answer` / `dogru_cevap`) or load the built-in 20-question Turkish History test (`sample_tarih_20.json`) to compute accuracy (%), correct/wrong counts, average latency, and a per-question comparison table.
 - **One-Click Turkish Exam Examples:** Includes curated Turkish multiple-choice questions across History, Mathematics, Literature, and Physics (`GET /api/examples`).
@@ -33,6 +33,7 @@ This repository delivers a FastAPI REST backend and a bespoke HTML/CSS/JavaScrip
 | `GET` | `/api/health` | Returns hardware mode (`live` / `demo`), backend, and model metadata |
 | `GET` | `/api/examples` | Returns ready-to-test Turkish multiple-choice exam questions |
 | `GET` | `/api/benchmark/sample` | Returns the 20-question Turkish History benchmark (`sample_tarih_20.json`) |
+| `POST` | `/api/connection/check` | Validates `HF_TOKEN` against Hugging Face without storing secrets |
 | `POST` | `/api/upload` | Parses uploaded `.txt` or `.json` question files |
 | `POST` | `/api/solve` | Runs single-question inference (or Demo preview when no CUDA GPU is available) |
 | `POST` | `/api/benchmark` | Evaluates a multi-question JSON test set and returns accuracy metrics & row analysis |
@@ -60,16 +61,22 @@ This repository delivers a FastAPI REST backend and a bespoke HTML/CSS/JavaScrip
    ```
 
 2. **Install dependencies:**
-   - Full GPU inference setup:
+   - Cloud API / Lightweight UI mode (no local GPU needed):
+     ```bash
+     pip install fastapi uvicorn[standard] python-multipart httpx python-dotenv
+     ```
+   - Full local CUDA GPU setup:
      ```bash
      pip install -r requirements.txt
      ```
-   - Lightweight UI / Demo testing without GPU libraries:
-     ```bash
-     pip install fastapi uvicorn[standard] python-multipart
-     ```
 
-3. **Start the FastAPI server:**
+3. **Configure Hugging Face Cloud API (optional for live cloud inference):**
+   ```bash
+   cp .env.example .env
+   # Set HF_TOKEN=hf_... inside .env (or enter it in the UI via "API Ayarı")
+   ```
+
+4. **Start the FastAPI server:**
    ```bash
    uvicorn app:app --reload
    ```
@@ -79,10 +86,11 @@ This repository delivers a FastAPI REST backend and a bespoke HTML/CSS/JavaScrip
 
 ```text
 bilge-9b-sinav-cozucu/
-├── app.py                                   # FastAPI REST API + safe Unsloth/PEFT loader
+├── app.py                                   # FastAPI REST API + HF Cloud / Unsloth / PEFT router
 ├── sample_tarih_20.json                     # 20-question Turkish History benchmark set (KPSS/AYT)
+├── .env.example                             # Environment template (HF_TOKEN, HF_ENDPOINT_URL)
 ├── static/
-│   ├── index.html                           # Minimal two-tab corporate HTML layout
+│   ├── index.html                           # Minimal two-tab corporate HTML layout + API modal
 │   ├── styles.css                           # Ice-blue theme & high-contrast typography
 │   └── app.js                               # Frontend API client & benchmark table renderer
 ├── bilge_9b_turkish_mmlu_finetune.ipynb     # QLoRA fine-tuning & Hugging Face upload notebook
@@ -102,8 +110,8 @@ Bu depo, TÜBİTAK BİLGEM tarafından geliştirilen **`BILGEM-AI/Bilge-9B-base`
 ### Öne Çıkan Özellikler
 
 - **FastAPI + Özel Web Ön Yüzü:** Tek komutla (`uvicorn app:app --reload`) hem REST API'yi hem de `static/` klasöründeki kurumsal buz mavisi arayüzü sunar.
-- **Unsloth ve PEFT Desteği:** CUDA GPU bulunan ortamlarda öncelikli olarak `Unsloth` (4-bit) ile modeli yükler; gerekirse `Transformers + PEFT` yoluna otomatik geçiş yapar.
-- **Güvenli GPU Olmayan Ortam Desteği:** CUDA ekran kartı olmayan cihazlarda `POST /api/solve` uç noktası güvenli **Demo / Önizleme** modunda gerçekçi yanıt ve istem önizlemesi döndürür.
+- **Yerel GPU Olmadan Bulut API Modu (`HF_TOKEN`):** `.env` dosyasından veya arayüzdeki **API Ayarı** penceresinden girilen `HF_TOKEN` ve `HF_ENDPOINT_URL` ile doğrudan Hugging Face Inference API üzerinden canlı yanıt üretir; geçersiz token veya yüklenen (`503`) model durumlarında Türkçe bilgilendirme döndürür.
+- **Unsloth / PEFT ve Demo Modu:** Bulut token'ı yoksa yerel CUDA GPU'yu kullanır; GPU olmayan cihazlarda ise güvenli **Demo / Önizleme** modunda çalışır.
 - **Sürükle-Bırak Dosya Yükleme ve Tek Alandan Giriş:** Şıklı soruyu doğrudan yapıştırabilir veya `.txt` / `.json` soru dosyalarını sürükleyip bırakabilirsiniz (`POST /api/upload`).
 - **Toplu Test ve Skor Analizi (Benchmark):** Cevap anahtarlı `.json` test seti yükleyebilir veya hazır **20 Soruluk Örnek Tarih Testi** (`sample_tarih_20.json`) ile başarı oranını (%), doğru/yanlış sayılarını, ortalama yanıt süresini ve soru bazlı Doğru/Yanlış tablosunu ölçebilirsiniz (`POST /api/benchmark`).
 - **Tek Tıkla Hazır Türkçe Sınav Örnekleri:** Tarih, Matematik, Edebiyat ve Fizik alanlarından hazır örnek soruları tek tıkla editöre aktarır.

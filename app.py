@@ -4,8 +4,10 @@ Serves the custom static web interface and provides REST endpoints for:
 - Single question solving & .txt/.json file upload (``/api/solve``, ``/api/upload``)
 - Batch benchmark scoring & accuracy analysis (``/api/benchmark``, ``/api/benchmark/sample``)
 
-Loads ``EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA`` (Base: ``BILGEM-AI/Bilge-9B-base``)
-when a CUDA GPU is present, with a safe Demo / Preview fallback on CPU-only devices.
+Inference priority:
+1. Hugging Face Cloud Inference API (when ``HF_TOKEN`` is set via ``.env`` or UI)
+2. Local CUDA GPU via Unsloth / PEFT (when CUDA hardware is available)
+3. Safe Demo / Preview fallback (when neither cloud token nor CUDA GPU is active)
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx
 import uvicorn
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
@@ -35,13 +38,41 @@ DEVELOPER_URL = "https://huggingface.co/EngineerEren"
 MODEL_URL = f"https://huggingface.co/{MODEL_ID}"
 BASE_MODEL_URL = f"https://huggingface.co/{BASE_MODEL_ID}"
 DATASET_URL = f"https://huggingface.co/datasets/{DATASET_ID}"
+DEFAULT_HF_ENDPOINT_URL = f"https://api-inference.huggingface.co/models/{MODEL_ID}"
 
 MAX_SEQ_LENGTH = 1024
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
+ENV_PATH = BASE_DIR / ".env"
 SAMPLE_BENCHMARK_PATH = BASE_DIR / "sample_tarih_20.json"
 CHOICE_LETTERS = ("A", "B", "C", "D", "E")
+
+
+def load_env_file(env_path: Path = ENV_PATH) -> None:
+    """Load environment variables from .env if present."""
+    if not env_path.exists():
+        return
+    try:
+        from dotenv import load_dotenv
+
+        load_dotenv(dotenv_path=env_path, override=False)
+        return
+    except ImportError:
+        pass
+
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip().strip('"').strip("'")
+        if key:
+            os.environ.setdefault(key, val)
+
+
+load_env_file()
 
 
 @dataclass
@@ -135,7 +166,7 @@ EXAM_EXAMPLES: list[ExampleItem] = [
 
 @dataclass
 class ModelState:
-    """Holds the runtime model handle and hardware availability status."""
+    """Holds the runtime local GPU model handle and hardware availability status."""
 
     model: Any = None
     tokenizer: Any = None
@@ -150,10 +181,32 @@ class SolveRequest(BaseModel):
     max_new_tokens: int = Field(default=192, ge=16, le=512)
     temperature: float = Field(default=0.1, ge=0.0, le=1.5)
     top_p: float = Field(default=0.9, ge=0.1, le=1.0)
+    hf_token: str | None = Field(default=None, description="Opsiyonel kullanıcı HF_TOKEN değeri")
+    hf_endpoint_url: str | None = Field(default=None, description="Opsiyonel özel Inference Endpoint URL")
+
+
+class ConnectionCheckRequest(BaseModel):
+    hf_token: str | None = None
+    hf_endpoint_url: str | None = None
+
+
+def get_cloud_config(
+    override_token: str | None = None,
+    override_url: str | None = None,
+) -> tuple[str, str]:
+    """Resolve effective HF_TOKEN and HF_ENDPOINT_URL from request or environment."""
+    env_token = os.getenv("HF_TOKEN", "").strip()
+    token = (override_token or "").strip() or env_token
+    if token == "hf_YOUR_HUGGING_FACE_TOKEN":
+        token = ""
+
+    env_url = os.getenv("HF_ENDPOINT_URL", "").strip()
+    endpoint_url = (override_url or "").strip() or env_url or DEFAULT_HF_ENDPOINT_URL
+    return token, endpoint_url
 
 
 def load_model_safely() -> ModelState:
-    """Load the QLoRA fine-tuned BİLGE-9B model when CUDA is available."""
+    """Load the QLoRA fine-tuned BİLGE-9B model locally when CUDA is available."""
     try:
         import torch
     except Exception as exc:
@@ -161,7 +214,7 @@ def load_model_safely() -> ModelState:
             backend="demo",
             device_label="CPU • Demo Modu",
             is_ready=False,
-            status_detail=f"PyTorch yüklü değil; Demo modunda çalışıyor ({exc}).",
+            status_detail=f"PyTorch yüklü değil; Demo veya HF Bulut API modunda çalışıyor ({exc}).",
         )
 
     if not torch.cuda.is_available():
@@ -169,7 +222,7 @@ def load_model_safely() -> ModelState:
             backend="demo",
             device_label="CPU • Demo Modu",
             is_ready=False,
-            status_detail="CUDA GPU bulunamadı; arayüz güvenli Demo / Önizleme modunda çalışıyor.",
+            status_detail="Yerel CUDA GPU bulunamadı; HF_TOKEN ile bulut API veya Demo modu kullanılabilir.",
         )
 
     gpu_name = torch.cuda.get_device_name(0)
@@ -234,10 +287,130 @@ def load_model_safely() -> ModelState:
             device_label="GPU • Demo Modu",
             is_ready=False,
             status_detail=(
-                f"Model yüklenemedi; güvenli Demo moduna geçildi. "
-                f"Unsloth: {unsloth_error} | PEFT: {peft_exc}"
+                f"Yerel model yüklenemedi ({unsloth_error} | {peft_exc}); "
+                "HF_TOKEN ile bulut API veya Demo modu kullanılabilir."
             ),
         )
+
+
+def _format_hf_error_message(status_code: int, raw_body: str) -> str:
+    """Convert Hugging Face Inference API HTTP errors into clear Turkish guidance."""
+    detail = ""
+    estimated_time: float | None = None
+    try:
+        parsed = json.loads(raw_body)
+        if isinstance(parsed, dict):
+            detail = str(parsed.get("error") or parsed.get("message") or "").strip()
+            if isinstance(parsed.get("estimated_time"), (int, float)):
+                estimated_time = float(parsed["estimated_time"])
+    except Exception:
+        detail = raw_body.strip()[:200]
+
+    if status_code in (401, 403):
+        return (
+            "Hugging Face API anahtarı (HF_TOKEN) geçersiz veya bu modele erişim izni yok. "
+            "Lütfen 'Inference' yetkili geçerli bir token girin."
+        )
+    if status_code == 404:
+        return (
+            "Belirtilen Hugging Face model/endpoint adresi bulunamadı veya Inference API üzerinde barındırılmıyor. "
+            "(LoRA adaptörü için birleştirilmiş model veya özel Inference Endpoint URL'si gerekebilir.)"
+        )
+    if status_code == 429:
+        return "Hugging Face API istek limiti (rate limit) aşıldı. Lütfen kısa süre bekleyip tekrar deneyin."
+    if status_code == 503:
+        wait_hint = f" (Tahmini süre: ~{int(round(estimated_time))} sn)" if estimated_time else ""
+        return (
+            f"Model şu anda Hugging Face bulut sunucularında uyandırılıyor / yükleniyor (503){wait_hint}. "
+            "Lütfen 20–40 saniye bekleyip tekrar deneyin."
+        )
+    if status_code == 422:
+        return f"Hugging Face API istek parametrelerini reddetti (422): {detail or 'Geçersiz girdi'}"
+    return f"Hugging Face Inference API hatası (HTTP {status_code}): {detail or 'Bilinmeyen hata'}"
+
+
+def _extract_hf_generated_text(payload: Any, prompt: str) -> str:
+    """Extract generated completion text from standard HF or TGI/Endpoint responses."""
+    text = ""
+    if isinstance(payload, list) and payload and isinstance(payload[0], dict):
+        text = str(payload[0].get("generated_text") or "")
+    elif isinstance(payload, dict):
+        if "generated_text" in payload:
+            text = str(payload.get("generated_text") or "")
+        elif isinstance(payload.get("choices"), list) and payload["choices"]:
+            first = payload["choices"][0]
+            if isinstance(first, dict):
+                if isinstance(first.get("message"), dict):
+                    text = str(first["message"].get("content") or "")
+                else:
+                    text = str(first.get("text") or "")
+
+    text = text.strip()
+    if text.startswith(prompt):
+        text = text[len(prompt):].strip()
+    return text
+
+
+async def call_hf_inference_api(
+    prompt: str,
+    token: str,
+    endpoint_url: str,
+    max_new_tokens: int,
+    temperature: float,
+    top_p: float,
+) -> str:
+    """Send an inference POST request to the Hugging Face Inference API / Endpoint."""
+    do_sample = temperature > 0.0
+    parameters: dict[str, Any] = {
+        "max_new_tokens": int(max_new_tokens),
+        "do_sample": do_sample,
+        "return_full_text": False,
+    }
+    if do_sample:
+        parameters["temperature"] = max(0.01, float(temperature))
+        parameters["top_p"] = float(top_p)
+
+    request_body = {
+        "inputs": prompt,
+        "parameters": parameters,
+        "options": {"wait_for_model": True},
+    }
+
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=65.0) as client:
+            response = await client.post(endpoint_url, headers=headers, json=request_body)
+    except httpx.TimeoutException as exc:
+        raise HTTPException(
+            status_code=504,
+            detail="Hugging Face API yanıt süresi aşıldı (timeout). Sunucu yoğun olabilir, tekrar deneyin.",
+        ) from exc
+    except httpx.RequestError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Hugging Face API sunucusuna bağlanılamadı: {exc}",
+        ) from exc
+
+    if response.status_code >= 400:
+        msg = _format_hf_error_message(response.status_code, response.text)
+        raise HTTPException(status_code=response.status_code, detail=msg)
+
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Hugging Face API geçersiz JSON yanıtı döndürdü.",
+        ) from exc
+
+    generated = _extract_hf_generated_text(data, prompt)
+    if not generated:
+        return "Model boş yanıt üretti. Maksimum token sayısını artırarak tekrar deneyin."
+    return generated
 
 
 def _format_json_record(record: dict[str, Any]) -> str:
@@ -362,7 +535,7 @@ def extract_predicted_choice(response_text: str) -> str | None:
 
 
 def _run_live_generation(prompt: str, max_new_tokens: int, temperature: float, top_p: float) -> str:
-    """Run live token generation on the loaded CUDA model."""
+    """Run live token generation on the loaded local CUDA model."""
     import torch
 
     inputs = MODEL_STATE.tokenizer(prompt, return_tensors="pt")
@@ -393,7 +566,7 @@ def _normalize_text(text: str) -> str:
 
 
 def _build_demo_response(question_text: str, prompt: str, parsed_choices: dict[str, str]) -> dict[str, Any]:
-    """Return a transparent Demo / Preview response when CUDA is absent."""
+    """Return a transparent Demo / Preview response when neither HF_TOKEN nor CUDA is active."""
     normalized_input = _normalize_text(question_text)
 
     for example in EXAM_EXAMPLES:
@@ -404,7 +577,7 @@ def _build_demo_response(question_text: str, prompt: str, parsed_choices: dict[s
                 "answer": example.demo_explanation,
                 "prompt": prompt,
                 "parsed_choices": parsed_choices,
-                "notice": "Demo Modu: CUDA GPU olmadığı için örnek soru önizlemesi gösteriliyor.",
+                "notice": "Demo Modu: HF_TOKEN veya CUDA GPU tanımlı olmadığı için örnek önizleme gösteriliyor.",
             }
 
     choice_count = len(parsed_choices)
@@ -413,14 +586,12 @@ def _build_demo_response(question_text: str, prompt: str, parsed_choices: dict[s
         choices_summary = ", ".join(f"{k})" for k in parsed_choices.keys())
         answer = (
             f"Demo Önizleme — {choice_count} seçenek algılandı ({choices_summary}).\n\n"
-            "Canlı 9B model çıkarımı için CUDA GPU gerekir. Soru, modelin eğitim formatına "
-            "uygun istem (prompt) yapısına dönüştürüldü.\n\n"
+            "Canlı çıkarım için üst bardan HF_TOKEN girin veya .env dosyasına ekleyin.\n\n"
             f"İlk seçenek: {first_choice}) {parsed_choices[first_choice]}"
         )
     else:
         answer = (
-            "Demo Önizleme — Soru metni alındı. CUDA GPU ortamında "
-            "`EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA` canlı çıkarım üretecektir."
+            "Demo Önizleme — Soru metni alındı. Canlı çıkarım için HF_TOKEN girin veya .env dosyasına ekleyin."
         )
 
     return {
@@ -429,18 +600,17 @@ def _build_demo_response(question_text: str, prompt: str, parsed_choices: dict[s
         "answer": answer,
         "prompt": prompt,
         "parsed_choices": parsed_choices,
-        "notice": "Demo Modu: Gerçek model çıkarımı için NVIDIA CUDA GPU gereklidir.",
+        "notice": "Demo Modu: Gerçek model yanıtı için HF_TOKEN (Bulut API) veya CUDA GPU gerekir.",
     }
 
 
 def _simulate_benchmark_prediction(item: dict[str, Any], total: int) -> tuple[str, float]:
-    """Produce a realistic deterministic ~85% accuracy Demo prediction per item."""
+    """Produce a deterministic Demo benchmark prediction when no cloud token or GPU is active."""
     correct = item["correct_choice"] or "A"
     idx = item["index"]
     digest = hashlib.sha256(item["formatted_question"].encode("utf-8")).digest()
     latency_ms = round(430.0 + (digest[0] / 255.0) * 210.0, 1)
 
-    # For a 20-question test, simulate 3 realistic misses (85% accuracy)
     if total >= 10:
         miss_interval = max(5, round(total / max(1, round(total * 0.15))))
         is_miss = (idx % miss_interval == 0)
@@ -451,8 +621,7 @@ def _simulate_benchmark_prediction(item: dict[str, Any], total: int) -> tuple[st
         return correct, latency_ms
 
     available = [c for c in CHOICE_LETTERS if c != correct]
-    wrong_choice = available[digest[2] % len(available)]
-    return wrong_choice, latency_ms
+    return available[digest[2] % len(available)], latency_ms
 
 
 MODEL_STATE = ModelState()
@@ -461,6 +630,7 @@ MODEL_STATE = ModelState()
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     global MODEL_STATE
+    load_env_file()
     MODEL_STATE = load_model_safely()
     yield
 
@@ -468,7 +638,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="BİLGE-9B Turkish MMLU Exam Solver API",
     description="FastAPI REST API & web frontend for EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA.",
-    version="1.1.0",
+    version="1.2.0",
     lifespan=lifespan,
 )
 
@@ -487,14 +657,39 @@ async def serve_index() -> FileResponse:
 
 @app.get("/api/health")
 async def get_health() -> dict[str, Any]:
-    """Return runtime hardware/model status and repository metadata."""
+    """Return runtime cloud/local hardware status and repository metadata."""
+    cloud_token, endpoint_url = get_cloud_config()
+    has_env_token = bool(cloud_token)
+
+    if has_env_token:
+        mode = "cloud"
+        is_ready = True
+        backend = "hf-inference-api"
+        device_label = "HF Bulut API • Aktif"
+        status_detail = f"Ortam (.env) HF_TOKEN ile bulut endpoint'ine bağlı: {endpoint_url}"
+    elif MODEL_STATE.is_ready:
+        mode = "live"
+        is_ready = True
+        backend = MODEL_STATE.backend
+        device_label = MODEL_STATE.device_label
+        status_detail = MODEL_STATE.status_detail
+    else:
+        mode = "demo"
+        is_ready = False
+        backend = "demo"
+        device_label = MODEL_STATE.device_label
+        status_detail = MODEL_STATE.status_detail
+
     return {
         "status": "ok",
-        "mode": "live" if MODEL_STATE.is_ready else "demo",
-        "is_ready": MODEL_STATE.is_ready,
-        "backend": MODEL_STATE.backend,
-        "device_label": MODEL_STATE.device_label,
-        "status_detail": MODEL_STATE.status_detail,
+        "mode": mode,
+        "is_ready": is_ready,
+        "has_env_token": has_env_token,
+        "default_endpoint_url": DEFAULT_HF_ENDPOINT_URL,
+        "effective_endpoint_url": endpoint_url,
+        "backend": backend,
+        "device_label": device_label,
+        "status_detail": status_detail,
         "model_id": MODEL_ID,
         "base_model_id": BASE_MODEL_ID,
         "dataset_id": DATASET_ID,
@@ -505,6 +700,40 @@ async def get_health() -> dict[str, Any]:
             "base_model_url": BASE_MODEL_URL,
             "dataset_url": DATASET_URL,
         },
+    }
+
+
+@app.post("/api/connection/check")
+async def check_connection(payload: ConnectionCheckRequest) -> dict[str, Any]:
+    """Validate an HF_TOKEN against Hugging Face whoami-v2 without exposing secrets."""
+    token, endpoint_url = get_cloud_config(payload.hf_token, payload.hf_endpoint_url)
+    if not token:
+        raise HTTPException(status_code=400, detail="HF_TOKEN boş olamaz.")
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(
+                "https://huggingface.co/api/whoami-v2",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=502, detail=f"Hugging Face doğrulama sunucusuna ulaşılamadı: {exc}") from exc
+
+    if resp.status_code in (401, 403):
+        raise HTTPException(
+            status_code=resp.status_code,
+            detail="HF_TOKEN geçersiz veya süresi dolmuş. Lütfen tokenınızı kontrol edin.",
+        )
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=resp.status_code, detail=f"Doğrulama hatası (HTTP {resp.status_code}).")
+
+    user_info = resp.json()
+    username = user_info.get("name") or "Hugging Face Kullanıcısı"
+    return {
+        "valid": True,
+        "username": username,
+        "endpoint_url": endpoint_url,
+        "message": f"Bağlantı doğrulandı ({username}). Canlı bulut çıkarımı aktif.",
     }
 
 
@@ -591,7 +820,7 @@ async def upload_question_file(file: UploadFile = File(...)) -> dict[str, Any]:
 
 @app.post("/api/solve")
 async def solve_question(payload: SolveRequest) -> dict[str, Any]:
-    """Solve a single Turkish multiple-choice question or return a safe Demo preview."""
+    """Solve a single question via HF Cloud API, local CUDA GPU, or Demo fallback."""
     question_text = payload.question.strip()
     if not question_text:
         raise HTTPException(status_code=400, detail="Lütfen geçerli bir soru metni girin.")
@@ -600,36 +829,62 @@ async def solve_question(payload: SolveRequest) -> dict[str, Any]:
     prompt = build_prompt(question_text)
     parsed_choices = parse_choices(question_text)
 
-    if not MODEL_STATE.is_ready or MODEL_STATE.model is None or MODEL_STATE.tokenizer is None:
-        result = _build_demo_response(question_text, prompt, parsed_choices)
-        result["latency_ms"] = round((time.perf_counter() - started) * 1000, 1)
-        result["device_label"] = MODEL_STATE.device_label
-        result["backend"] = MODEL_STATE.backend
-        return result
+    cloud_token, endpoint_url = get_cloud_config(payload.hf_token, payload.hf_endpoint_url)
 
-    try:
-        answer_text = _run_live_generation(
+    # 1. Hugging Face Cloud Inference API
+    if cloud_token:
+        answer_text = await call_hf_inference_api(
             prompt=prompt,
+            token=cloud_token,
+            endpoint_url=endpoint_url,
             max_new_tokens=payload.max_new_tokens,
             temperature=payload.temperature,
             top_p=payload.top_p,
         )
-        if not answer_text:
-            answer_text = "Model boş yanıt üretti. Maksimum token değerini artırarak tekrar deneyin."
-
         return {
-            "mode": "live",
+            "mode": "cloud",
             "predicted_choice": extract_predicted_choice(answer_text),
             "answer": answer_text,
             "prompt": prompt,
             "parsed_choices": parsed_choices,
             "latency_ms": round((time.perf_counter() - started) * 1000, 1),
-            "device_label": MODEL_STATE.device_label,
-            "backend": MODEL_STATE.backend,
+            "device_label": "HF Bulut API",
+            "backend": "hf-inference-api",
             "notice": None,
         }
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Model çıkarımı hatası: {exc}") from exc
+
+    # 2. Local CUDA GPU
+    if MODEL_STATE.is_ready and MODEL_STATE.model is not None and MODEL_STATE.tokenizer is not None:
+        try:
+            answer_text = _run_live_generation(
+                prompt=prompt,
+                max_new_tokens=payload.max_new_tokens,
+                temperature=payload.temperature,
+                top_p=payload.top_p,
+            )
+            if not answer_text:
+                answer_text = "Model boş yanıt üretti. Maksimum token değerini artırarak tekrar deneyin."
+
+            return {
+                "mode": "live",
+                "predicted_choice": extract_predicted_choice(answer_text),
+                "answer": answer_text,
+                "prompt": prompt,
+                "parsed_choices": parsed_choices,
+                "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+                "device_label": MODEL_STATE.device_label,
+                "backend": MODEL_STATE.backend,
+                "notice": None,
+            }
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Model çıkarımı hatası: {exc}") from exc
+
+    # 3. Safe Demo Preview Fallback
+    result = _build_demo_response(question_text, prompt, parsed_choices)
+    result["latency_ms"] = round((time.perf_counter() - started) * 1000, 1)
+    result["device_label"] = MODEL_STATE.device_label
+    result["backend"] = MODEL_STATE.backend
+    return result
 
 
 @app.get("/api/benchmark/sample")
@@ -650,11 +905,13 @@ async def get_sample_benchmark() -> dict[str, Any]:
 
 @app.post("/api/benchmark")
 async def run_benchmark(request: Request, file: UploadFile | None = File(default=None)) -> dict[str, Any]:
-    """Evaluate a multi-question JSON test set sequentially and score accuracy."""
+    """Evaluate a multi-question JSON test set sequentially via HF Cloud API, GPU, or Demo."""
     dataset_name = "Özel Test Seti"
     max_new_tokens = 64
     temperature = 0.0
     top_p = 0.9
+    override_token: str | None = None
+    override_url: str | None = None
     raw_list: list[Any] = []
 
     content_type = request.headers.get("content-type", "")
@@ -667,6 +924,8 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
         max_new_tokens = int(body.get("max_new_tokens", 64))
         temperature = float(body.get("temperature", 0.0))
         top_p = float(body.get("top_p", 0.9))
+        override_token = body.get("hf_token")
+        override_url = body.get("hf_endpoint_url")
 
         if body.get("use_sample"):
             if not SAMPLE_BENCHMARK_PATH.exists():
@@ -685,6 +944,8 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
         max_new_tokens = int(form.get("max_new_tokens", 64))
         temperature = float(form.get("temperature", 0.0))
         top_p = float(form.get("top_p", 0.9))
+        override_token = str(form.get("hf_token")) if form.get("hf_token") else None
+        override_url = str(form.get("hf_endpoint_url")) if form.get("hf_endpoint_url") else None
 
         if file is not None:
             filename = file.filename or "test.json"
@@ -717,12 +978,30 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
             detail="Test setindeki sorularda cevap anahtarı ('answer' veya 'dogru_cevap') bulunamadı.",
         )
 
+    cloud_token, endpoint_url = get_cloud_config(override_token, override_url)
+    is_cloud = bool(cloud_token)
+    is_local_live = bool(
+        not is_cloud and MODEL_STATE.is_ready and MODEL_STATE.model is not None and MODEL_STATE.tokenizer is not None
+    )
+
     results: list[dict[str, Any]] = []
     total_count = len(scorable_items)
-    is_live = bool(MODEL_STATE.is_ready and MODEL_STATE.model is not None and MODEL_STATE.tokenizer is not None)
 
     for item in scorable_items:
-        if is_live:
+        if is_cloud:
+            started = time.perf_counter()
+            prompt = build_prompt(item["formatted_question"])
+            raw_answer = await call_hf_inference_api(
+                prompt=prompt,
+                token=cloud_token,
+                endpoint_url=endpoint_url,
+                max_new_tokens=max_new_tokens,
+                temperature=temperature,
+                top_p=top_p,
+            )
+            predicted = extract_predicted_choice(raw_answer) or "-"
+            latency_ms = round((time.perf_counter() - started) * 1000, 1)
+        elif is_local_live:
             started = time.perf_counter()
             prompt = build_prompt(item["formatted_question"])
             raw_answer = _run_live_generation(
@@ -754,19 +1033,26 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
     accuracy_percent = round((correct_count / total_count) * 100, 1)
     avg_latency_ms = round(sum(r["latency_ms"] for r in results) / total_count, 1)
 
-    notice = (
-        None
-        if is_live
-        else (
-            f"Demo Simülasyon Modu: CUDA GPU bulunmadığı için {total_count} soruluk örnek "
-            "performans simülasyonu üretildi. CUDA GPU üzerinde gerçek model çalıştırılır."
+    if is_cloud:
+        mode = "cloud"
+        device_label = "HF Bulut API"
+        notice = None
+    elif is_local_live:
+        mode = "live"
+        device_label = MODEL_STATE.device_label
+        notice = None
+    else:
+        mode = "demo"
+        device_label = MODEL_STATE.device_label
+        notice = (
+            f"Demo Simülasyon Modu: HF_TOKEN veya CUDA GPU bulunmadığı için {total_count} soruluk "
+            "örnek simülasyon gösteriliyor."
         )
-    )
 
     return {
-        "mode": "live" if is_live else "demo",
+        "mode": mode,
         "dataset_name": dataset_name,
-        "device_label": MODEL_STATE.device_label,
+        "device_label": device_label,
         "notice": notice,
         "summary": {
             "total_questions": total_count,

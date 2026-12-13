@@ -7,6 +7,19 @@
   const runtimePill = document.getElementById("runtime-pill");
   const runtimePillText = document.getElementById("runtime-pill-text");
 
+  // API Modal
+  const openApiModalBtn = document.getElementById("open-api-modal-btn");
+  const closeApiModalBtn = document.getElementById("close-api-modal-btn");
+  const apiModalBackdrop = document.getElementById("api-modal-backdrop");
+  const apiEnvNote = document.getElementById("api-env-note");
+  const hfTokenInput = document.getElementById("hf-token-input");
+  const hfEndpointInput = document.getElementById("hf-endpoint-input");
+  const apiModalMsg = document.getElementById("api-modal-msg");
+  const saveApiBtn = document.getElementById("save-api-btn");
+  const saveApiText = document.getElementById("save-api-text");
+  const saveApiSpinner = document.getElementById("save-api-spinner");
+  const resetApiBtn = document.getElementById("reset-api-btn");
+
   // Single Question Tab
   const questionInput = document.getElementById("question-input");
   const solveBtn = document.getElementById("solve-btn");
@@ -73,6 +86,27 @@
   let benchmarkSource = null; // { type: "sample" } | { type: "file", file: File }
   let lastBenchmarkRows = [];
   let currentFilter = "all";
+  let serverHealth = { has_env_token: false, is_ready: false, device_label: "CPU • Demo Modu" };
+
+  function getStoredCloudConfig() {
+    return {
+      token: (sessionStorage.getItem("bilge_hf_token") || "").trim(),
+      endpointUrl: (sessionStorage.getItem("bilge_hf_endpoint_url") || "").trim(),
+    };
+  }
+
+  function refreshRuntimePill() {
+    const { token } = getStoredCloudConfig();
+    if (token) {
+      runtimePillText.textContent = "HF Bulut API • Aktif";
+      runtimePill.classList.remove("status-pill--demo");
+      runtimePill.classList.add("status-pill--live");
+      return;
+    }
+    runtimePillText.textContent = serverHealth.device_label;
+    runtimePill.classList.toggle("status-pill--live", Boolean(serverHealth.is_ready));
+    runtimePill.classList.toggle("status-pill--demo", !serverHealth.is_ready);
+  }
 
   function escapeHtml(str) {
     return String(str)
@@ -102,9 +136,16 @@
       const res = await fetch("/api/health");
       if (!res.ok) throw new Error();
       const data = await res.json();
-      runtimePillText.textContent = data.device_label;
-      runtimePill.classList.remove("status-pill--demo", "status-pill--live");
-      runtimePill.classList.add(data.is_ready ? "status-pill--live" : "status-pill--demo");
+      serverHealth = data;
+      if (data.has_env_token) {
+        apiEnvNote.textContent = "Sunucudaki (.env) HF_TOKEN otomatik algılandı. İsterseniz buradan geçersiz kılabilirsiniz.";
+      } else {
+        apiEnvNote.textContent = "Yerel GPU olmadan canlı model çalıştırmak için Hugging Face API anahtarınızı girin.";
+      }
+      if (!hfEndpointInput.value && data.default_endpoint_url) {
+        hfEndpointInput.placeholder = data.default_endpoint_url;
+      }
+      refreshRuntimePill();
     } catch (_err) {
       runtimePillText.textContent = "Bağlantı Yok";
     }
@@ -187,6 +228,7 @@
     solveSpinner.classList.remove("hidden");
 
     try {
+      const cloud = getStoredCloudConfig();
       const res = await fetch("/api/solve", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -195,6 +237,8 @@
           max_new_tokens: Number(maxTokensSlider.value),
           temperature: Number(tempSlider.value),
           top_p: Number(topPSlider.value),
+          hf_token: cloud.token || null,
+          hf_endpoint_url: cloud.endpointUrl || null,
         }),
       });
       const data = await res.json();
@@ -204,8 +248,13 @@
       resultContent.classList.remove("hidden");
       copyBtn.classList.remove("hidden");
 
-      const isLive = data.mode === "live";
-      resultModeBadge.textContent = isLive ? `Canlı (${data.backend})` : "Demo Önizleme";
+      const isLive = data.mode === "live" || data.mode === "cloud";
+      resultModeBadge.textContent =
+        data.mode === "cloud"
+          ? "HF Bulut API"
+          : data.mode === "live"
+            ? `Canlı (${data.backend})`
+            : "Demo Önizleme";
       resultModeBadge.classList.toggle("badge-mode--live", isLive);
       resultLatency.textContent = `${data.latency_ms ?? 0} ms`;
 
@@ -293,16 +342,25 @@
     benchSpinner.classList.remove("hidden");
 
     try {
+      const cloud = getStoredCloudConfig();
       let res;
       if (benchmarkSource.type === "sample") {
         res = await fetch("/api/benchmark", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ use_sample: true, max_new_tokens: 64, temperature: 0.0 }),
+          body: JSON.stringify({
+            use_sample: true,
+            max_new_tokens: 64,
+            temperature: 0.0,
+            hf_token: cloud.token || null,
+            hf_endpoint_url: cloud.endpointUrl || null,
+          }),
         });
       } else {
         const formData = new FormData();
         formData.append("file", benchmarkSource.file);
+        if (cloud.token) formData.append("hf_token", cloud.token);
+        if (cloud.endpointUrl) formData.append("hf_endpoint_url", cloud.endpointUrl);
         res = await fetch("/api/benchmark", { method: "POST", body: formData });
       }
 
@@ -466,6 +524,79 @@
       filterBtns.forEach((b) => b.classList.toggle("active", b === btn));
       renderBenchmarkTable();
     });
+  });
+
+  // API Settings Modal
+  function openApiModal() {
+    const cloud = getStoredCloudConfig();
+    hfTokenInput.value = cloud.token;
+    hfEndpointInput.value = cloud.endpointUrl;
+    apiModalMsg.classList.add("hidden");
+    apiModalBackdrop.classList.remove("hidden");
+    hfTokenInput.focus();
+  }
+
+  function closeApiModal() {
+    apiModalBackdrop.classList.add("hidden");
+  }
+
+  openApiModalBtn.addEventListener("click", openApiModal);
+  closeApiModalBtn.addEventListener("click", closeApiModal);
+  apiModalBackdrop.addEventListener("click", (e) => {
+    if (e.target === apiModalBackdrop) closeApiModal();
+  });
+
+  saveApiBtn.addEventListener("click", async () => {
+    const token = hfTokenInput.value.trim();
+    const endpointUrl = hfEndpointInput.value.trim();
+    if (!token) {
+      apiModalMsg.textContent = "Lütfen geçerli bir HF_TOKEN girin.";
+      apiModalMsg.classList.remove("hidden");
+      return;
+    }
+
+    saveApiBtn.disabled = true;
+    saveApiText.textContent = "Doğrulanıyor...";
+    saveApiSpinner.classList.remove("hidden");
+    apiModalMsg.classList.add("hidden");
+
+    try {
+      const res = await fetch("/api/connection/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ hf_token: token, hf_endpoint_url: endpointUrl || null }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Token doğrulanamadı.");
+
+      sessionStorage.setItem("bilge_hf_token", token);
+      if (endpointUrl) {
+        sessionStorage.setItem("bilge_hf_endpoint_url", endpointUrl);
+      } else {
+        sessionStorage.removeItem("bilge_hf_endpoint_url");
+      }
+      refreshRuntimePill();
+      apiModalMsg.textContent = data.message;
+      apiModalMsg.classList.remove("hidden");
+      setTimeout(closeApiModal, 900);
+    } catch (err) {
+      apiModalMsg.textContent = `Hata: ${err.message}`;
+      apiModalMsg.classList.remove("hidden");
+    } finally {
+      saveApiBtn.disabled = false;
+      saveApiText.textContent = "Doğrula ve Bağlan";
+      saveApiSpinner.classList.add("hidden");
+    }
+  });
+
+  resetApiBtn.addEventListener("click", () => {
+    sessionStorage.removeItem("bilge_hf_token");
+    sessionStorage.removeItem("bilge_hf_endpoint_url");
+    hfTokenInput.value = "";
+    hfEndpointInput.value = "";
+    refreshRuntimePill();
+    apiModalMsg.textContent = "Tarayıcı token'ı temizlendi.";
+    apiModalMsg.classList.remove("hidden");
   });
 
   loadHealth();

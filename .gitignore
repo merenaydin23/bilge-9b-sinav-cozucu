@@ -16,6 +16,7 @@ env/
 # Environment variables & tokens (never commit secrets)
 .env
 .env.*
+!.env.example
 *.token
 huggingface_token.txt
 
