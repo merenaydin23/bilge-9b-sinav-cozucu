@@ -14,15 +14,25 @@
 
 ### Overview
 
-This repository provides a clean, production-ready Gradio web interface and project structure for **`EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA`**, a QLoRA fine-tuned adapter built on top of **`BILGEM-AI/Bilge-9B-base`** for Turkish multiple-choice academic question answering.
+This repository delivers a FastAPI REST backend and a bespoke HTML/CSS/JavaScript web application for **`EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA`**, a QLoRA fine-tuned adapter built on top of **`BILGEM-AI/Bilge-9B-base`** for Turkish multiple-choice academic question answering.
 
 ### Key Features
 
+- **FastAPI + Custom Static Frontend:** Single-command server (`uvicorn app:app --reload`) serving both the REST API and the institutional ice-blue web interface from `static/`.
 - **Unsloth & PEFT Inference Pipeline:** Prioritizes `unsloth.FastLanguageModel` (4-bit) on CUDA GPUs and automatically falls back to `transformers` + `peft` when needed.
-- **Safe CPU / No-GPU Fallback:** Wrapped in `try-except` hardware checks so the Gradio interface launches cleanly on CPU-only devices in a safe **Demo / Preview** mode without crashing.
-- **Flexible Question Input:** Paste a question with options (`A`–`E`) directly into a single text box, or upload `.txt` / `.json` question files.
-- **One-Click Turkish Exam Examples:** Includes ready-to-test Turkish multiple-choice questions across History, Mathematics, Literature, and Physics.
-- **Minimal Ice-Blue UI:** Clean, high-contrast Gradio theme (`#D8F1FB` background, `#FFFFFF` cards, `#0284C7` accents).
+- **Safe CPU / No-GPU Fallback:** Wrapped in `try-except` hardware checks; on CPU-only devices, `POST /api/solve` returns realistic Demo / Preview responses and prompt previews without crashing.
+- **Flexible Question Input & Drag-and-Drop Upload:** Paste questions with `A`–`E` options into a single text area or drag-and-drop `.txt` / `.json` question files (`POST /api/upload`, including multi-question JSON navigation).
+- **One-Click Turkish Exam Examples:** Includes curated Turkish multiple-choice questions across History, Mathematics, Literature, and Physics (`GET /api/examples`).
+
+### API Endpoints
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/` | Serves the custom web frontend (`static/index.html`) |
+| `GET` | `/api/health` | Returns hardware mode (`live` / `demo`), backend, and model metadata |
+| `GET` | `/api/examples` | Returns ready-to-test Turkish multiple-choice exam questions |
+| `POST` | `/api/upload` | Parses uploaded `.txt` or `.json` question files |
+| `POST` | `/api/solve` | Runs inference (or Demo preview when no CUDA GPU is available) |
 
 ### Model Architecture & Fine-Tuning Details
 
@@ -46,40 +56,31 @@ This repository provides a clean, production-ready Gradio web interface and proj
    cd bilge-9b-sinav-cozucu
    ```
 
-2. **Create a virtual environment (recommended) and install dependencies:**
+2. **Install dependencies:**
+   - Full GPU inference setup:
+     ```bash
+     pip install -r requirements.txt
+     ```
+   - Lightweight UI / Demo testing without GPU libraries:
+     ```bash
+     pip install fastapi uvicorn[standard] python-multipart
+     ```
+
+3. **Start the FastAPI server:**
    ```bash
-   python -m venv .venv
-   # Linux / macOS:
-   source .venv/bin/activate
-   # Windows (PowerShell):
-   .venv\Scripts\Activate.ps1
-
-   pip install -r requirements.txt
+   uvicorn app:app --reload
    ```
-   > **Note:** `unsloth` and `bitsandbytes` require a CUDA-compatible NVIDIA GPU for 4-bit inference. On CPU-only machines, `gradio` alone is sufficient to launch and test the web UI in Demo mode.
-
-3. **Launch the web interface:**
-   ```bash
-   python app.py
-   ```
-   The app opens at `http://127.0.0.1:7860` by default (configurable via `GRADIO_SERVER_NAME` and `GRADIO_SERVER_PORT`).
-
-### Supported File Formats (`.txt` / `.json`)
-
-- **`.txt`:** Plain text containing the question and options (`A)`, `B)`, `C)`, `D)`, `E)`).
-- **`.json`:** Accepts a question object or a list of objects, for example:
-  ```json
-  {
-    "question": "Türkiye'nin başkenti neresidir?",
-    "choices": ["İstanbul", "Ankara", "İzmir", "Bursa", "Antalya"]
-  }
-  ```
+   Open `http://127.0.0.1:8000` in your browser (interactive API docs are available at `http://127.0.0.1:8000/docs`).
 
 ### Repository Structure
 
 ```text
 bilge-9b-sinav-cozucu/
-├── app.py                                   # Gradio web interface & safe Unsloth/PEFT loader
+├── app.py                                   # FastAPI REST API + safe Unsloth/PEFT loader
+├── static/
+│   ├── index.html                           # Custom corporate HTML layout
+│   ├── styles.css                           # Ice-blue theme & high-contrast typography
+│   └── app.js                               # Frontend API client & drag-and-drop handler
 ├── bilge_9b_turkish_mmlu_finetune.ipynb     # QLoRA fine-tuning & Hugging Face upload notebook
 ├── requirements.txt                         # Python dependencies
 ├── README.md                                # Bilingual documentation (EN / TR)
@@ -92,29 +93,15 @@ bilge-9b-sinav-cozucu/
 
 ### Genel Bakış
 
-Bu depo, TÜBİTAK BİLGEM tarafından geliştirilen **`BILGEM-AI/Bilge-9B-base`** temel modeli üzerine **`alibayram/turkish_mmlu`** veri setiyle QLoRA ince ayarı yapılmış **`EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA`** modelinin modern ve sade web arayüzünü içerir.
+Bu depo, TÜBİTAK BİLGEM tarafından geliştirilen **`BILGEM-AI/Bilge-9B-base`** temel modeli üzerine **`alibayram/turkish_mmlu`** veri setiyle QLoRA ince ayarı yapılmış **`EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA`** modeli için **FastAPI** tabanlı REST API ve özel tasarım **HTML / CSS / JavaScript** web uygulamasını içerir.
 
 ### Öne Çıkan Özellikler
 
+- **FastAPI + Özel Web Ön Yüzü:** Tek komutla (`uvicorn app:app --reload`) hem REST API'yi hem de `static/` klasöründeki kurumsal buz mavisi arayüzü sunar.
 - **Unsloth ve PEFT Desteği:** CUDA GPU bulunan ortamlarda öncelikli olarak `Unsloth` (4-bit) ile modeli yükler; gerekirse `Transformers + PEFT` yoluna otomatik geçiş yapar.
-- **Güvenli GPU Olmayan Ortam Desteği (`try-except`):** CUDA ekran kartı olmayan cihazlarda uygulama çökmeden güvenli **Demo / Önizleme** modunda açılır; arayüz, dosya yükleme ve istem (prompt) biçimlendirme test edilebilir.
-- **Esnek Soru Girişi:** Soruyu şıklarıyla birlikte tek metin kutusuna yapıştırabilir veya `.txt` / `.json` formatında soru dosyası yükleyebilirsiniz.
-- **Tek Tıkla Hazır Örnekler:** Tarih, Matematik, Edebiyat ve Fizik alanlarından hazır Türkçe çoktan seçmeli sınav soruları içerir.
-- **Buz Mavisi Sade Tasarım:** `#D8F1FB` arka plan, `#FFFFFF` kartlar, `#0284C7` vurgular ve yüksek kontrastlı koyu metinlerle okunaklı bir arayüz sunar.
-
-### Model Mimarisi ve Eğitim Özeti
-
-| Özellik | Değer |
-|---|---|
-| **LoRA Modeli** | [`EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA`](https://huggingface.co/EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA) |
-| **Temel Model** | [`BILGEM-AI/Bilge-9B-base`](https://huggingface.co/BILGEM-AI/Bilge-9B-base) (`Qwen3ForCausalLM`, ~9B parametre) |
-| **Veri Seti** | [`alibayram/turkish_mmlu`](https://huggingface.co/datasets/alibayram/turkish_mmlu) |
-| **Yöntem** | QLoRA (4-bit kuantizasyon) |
-| **LoRA Parametreleri** | `r = 16`, `lora_alpha = 16`, `lora_dropout = 0` |
-| **Hedef Modüller** | `q_proj`, `k_proj`, `v_proj`, `o_proj`, `gate_proj`, `up_proj`, `down_proj` |
-| **Eğitim Ölçeği** | 1.200 eğitim örneği, 150 adım (NVIDIA Tesla T4 15 GB) |
-| **Çatı (Framework)** | Unsloth / PEFT |
-| **Lisans** | `CC-BY-NC-4.0` |
+- **Güvenli GPU Olmayan Ortam Desteği:** CUDA ekran kartı olmayan cihazlarda `POST /api/solve` uç noktası güvenli **Demo / Önizleme** modunda gerçekçi yanıt ve istem önizlemesi döndürür.
+- **Sürükle-Bırak Dosya Yükleme ve Tek Alandan Giriş:** Şıklı soruyu doğrudan yapıştırabilir veya `.txt` / `.json` soru dosyalarını sürükleyip bırakabilirsiniz (`POST /api/upload`).
+- **Tek Tıkla Hazır Türkçe Sınav Örnekleri:** Tarih, Matematik, Edebiyat ve Fizik alanlarından hazır örnek soruları tek tıkla editöre aktarır.
 
 ### Kurulum ve Çalıştırma
 
@@ -124,27 +111,25 @@ Bu depo, TÜBİTAK BİLGEM tarafından geliştirilen **`BILGEM-AI/Bilge-9B-base`
    cd bilge-9b-sinav-cozucu
    ```
 
-2. **Sanal ortam oluşturun ve bağımlılıkları kurun:**
-   ```bash
-   python -m venv .venv
-   # Windows (PowerShell):
-   .venv\Scripts\Activate.ps1
-   # Linux / macOS:
-   source .venv/bin/activate
+2. **Bağımlılıkları kurun:**
+   - Tam GPU çıkarımı için:
+     ```bash
+     pip install -r requirements.txt
+     ```
+   - GPU kütüphaneleri olmadan yalnızca arayüz ve Demo testi için:
+     ```bash
+     pip install fastapi uvicorn[standard] python-multipart
+     ```
 
-   pip install -r requirements.txt
-   ```
-   > **Not:** `unsloth` ve `bitsandbytes` ile canlı 4-bit model çıkarımı için CUDA destekli NVIDIA GPU gerekir. GPU olmayan bilgisayarlarda yalnızca `gradio` kurulu olsa bile arayüz Demo modunda sorunsuz açılır.
-
-3. **Web arayüzünü başlatın:**
+3. **Sunucuyu başlatın:**
    ```bash
-   python app.py
+   uvicorn app:app --reload
    ```
-   Arayüz varsayılan olarak `http://127.0.0.1:7860` adresinde açılır.
+   Tarayıcıdan `http://127.0.0.1:8000` adresini açabilirsiniz (Swagger API dokümantasyonu: `http://127.0.0.1:8000/docs`).
 
 ### Güvenlik Notu
 
-Eğitim veya test defterlerinizi (`.ipynb`) GitHub'a yüklemeden önce `hf_...` biçimindeki Hugging Face erişim anahtarlarını mutlaka kaldırıp `"YOUR_HF_TOKEN"` veya ortam değişkeni (`os.getenv("HF_TOKEN")`) ile değiştirin.
+Eğitim defterlerini (`.ipynb`) paylaşmadan önce `hf_...` biçimindeki Hugging Face token'larını kaldırıp `"YOUR_HF_TOKEN"` veya ortam değişkeni (`os.getenv("HF_TOKEN")`) kullanın.
 
 ---
 

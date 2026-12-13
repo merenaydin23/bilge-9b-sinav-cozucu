@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BİLGE-9B | Türkçe MMLU Sınav Çözücü</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="container navbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <rect x="2.5" y="2.5" width="19" height="19" rx="5" stroke="currentColor" stroke-width="2" />
+            <path d="M7.5 12.5L10.5 15.5L16.5 8.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">BİLGE-9B Sınav Çözücü</div>
+          <div class="brand-subtitle">Turkish MMLU • QLoRA Çıkarım Arayüzü</div>
+        </div>
+      </div>
+
+      <nav class="nav-links" aria-label="Model ve Geliştirici Bağlantıları">
+        <a href="https://huggingface.co/EngineerEren" target="_blank" rel="noopener noreferrer" class="nav-link">
+          Geliştirici: <strong>EngineerEren</strong>
+        </a>
+        <a href="https://huggingface.co/EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA" target="_blank" rel="noopener noreferrer" class="nav-link">
+          LoRA Modeli
+        </a>
+        <a href="https://huggingface.co/BILGEM-AI/Bilge-9B-base" target="_blank" rel="noopener noreferrer" class="nav-link">
+          Temel Model: Bilge-9B-base
+        </a>
+        <span id="runtime-pill" class="status-pill status-pill--demo">
+          <span class="status-dot"></span>
+          <span id="runtime-pill-text">Durum kontrol ediliyor...</span>
+        </span>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <section class="intro-strip card">
+      <div class="intro-copy">
+        <h1>Çoktan Seçmeli Türkçe Sınav Çözüm Platformu</h1>
+        <p>
+          TÜBİTAK BİLGEM <code>BILGEM-AI/Bilge-9B-base</code> temel modeli üzerine
+          <code>alibayram/turkish_mmlu</code> veri setiyle eğitilen
+          <code>EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA</code> adaptörü için kurumsal web arayüzü.
+        </p>
+      </div>
+      <div id="hardware-banner" class="hardware-banner">
+        Sistem donanım durumu yükleniyor...
+      </div>
+    </section>
+
+    <section class="workspace-grid">
+      <!-- Sol Panel: Soru Girişi -->
+      <div class="card panel">
+        <div class="panel-header">
+          <div>
+            <h2>Soru ve Şıklar</h2>
+            <p class="panel-desc">Soruyu tek alana yapıştırın veya <code>.txt</code> / <code>.json</code> dosyası yükleyin.</p>
+          </div>
+          <span class="shortcut-badge" title="Kısayol">Ctrl + Enter</span>
+        </div>
+
+        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="TXT veya JSON soru dosyası yükle">
+          <input id="file-input" type="file" accept=".txt,.json" hidden />
+          <div class="dropzone-icon" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+              <path d="M12 16V4M12 4L7.5 8.5M12 4L16.5 8.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M4 16.5V18C4 19.1046 4.89543 20 6 20H18C19.1046 20 20 19.1046 20 18V16.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            </svg>
+          </div>
+          <div class="dropzone-text">
+            <strong>Dosyayı buraya sürükleyip bırakın</strong> veya <span class="dropzone-browse">bilgisayardan seçin</span>
+            <div class="dropzone-hint">Desteklenen biçimler: <code>.txt</code>, <code>.json</code> (Maks. 2 MB)</div>
+          </div>
+        </div>
+
+        <div id="upload-feedback" class="upload-feedback hidden">
+          <span id="upload-message"></span>
+          <div id="multi-question-nav" class="multi-nav hidden">
+            <button type="button" id="prev-q-btn" class="btn btn-xs">Önceki</button>
+            <span id="multi-q-counter">1 / 1</span>
+            <button type="button" id="next-q-btn" class="btn btn-xs">Sonraki</button>
+          </div>
+        </div>
+
+        <label for="question-input" class="field-label">Soru Metni</label>
+        <textarea
+          id="question-input"
+          class="question-textarea"
+          rows="10"
+          placeholder="Örnek:&#10;Aşağıdakilerden hangisi Kurtuluş Savaşı döneminde Doğu Cephesi'ni kapatan antlaşmadır?&#10;A) Mudanya Ateşkes Antlaşması&#10;B) Gümrü Antlaşması&#10;C) Moskova Antlaşması&#10;D) Kars Antlaşması&#10;E) Ankara Antlaşması"
+        ></textarea>
+
+        <details class="advanced-box">
+          <summary>Gelişmiş Çıkarım Parametreleri</summary>
+          <div class="params-grid">
+            <div class="param-item">
+              <label for="max-tokens">Maks. Token: <strong id="max-tokens-val">192</strong></label>
+              <input id="max-tokens" type="range" min="32" max="512" step="16" value="192" />
+            </div>
+            <div class="param-item">
+              <label for="temperature">Sıcaklık: <strong id="temperature-val">0.10</strong></label>
+              <input id="temperature" type="range" min="0" max="1" step="0.05" value="0.1" />
+            </div>
+            <div class="param-item">
+              <label for="top-p">Top-P: <strong id="top-p-val">0.90</strong></label>
+              <input id="top-p" type="range" min="0.1" max="1" step="0.05" value="0.9" />
+            </div>
+          </div>
+        </details>
+
+        <div class="actions-row">
+          <button type="button" id="clear-btn" class="btn btn-secondary">Temizle</button>
+          <button type="button" id="solve-btn" class="btn btn-primary">
+            <span id="solve-btn-text">Soruyu Çöz</span>
+            <span id="solve-spinner" class="spinner hidden" aria-hidden="true"></span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Sağ Panel: Model Çözümü -->
+      <div class="card panel">
+        <div class="panel-header">
+          <div>
+            <h2>Çözüm ve Analiz</h2>
+            <p class="panel-desc">Tahmin edilen şık, model yanıtı ve gönderilen istem önizlemesi.</p>
+          </div>
+          <button type="button" id="copy-btn" class="btn btn-xs hidden">Yanıtı Kopyala</button>
+        </div>
+
+        <div id="result-empty" class="result-empty">
+          <div class="empty-icon" aria-hidden="true">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none">
+              <path d="M9 12H15M9 16H13M7 4H17C18.1046 4 19 4.89543 19 6V18C19 19.1046 18.1046 20 17 20H7C5.89543 20 5 19.1046 5 18V6C5 4.89543 5.89543 4 7 4Z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+          </div>
+          <h3>Henüz soru çözümlenmedi</h3>
+          <p>
+            Sol alana bir Türkçe sınav sorusu yapıştırın veya aşağıdan hazır örneklerden birini seçip
+            <strong>Soruyu Çöz</strong> butonuna tıklayın.
+          </p>
+        </div>
+
+        <div id="result-content" class="result-content hidden">
+          <div class="result-meta-row">
+            <span id="result-mode-badge" class="mode-badge">Demo Modu</span>
+            <span id="result-latency" class="latency-badge">0 ms</span>
+          </div>
+
+          <div id="result-notice" class="result-notice hidden"></div>
+
+          <div id="predicted-box" class="predicted-box hidden">
+            <span class="predicted-label">Tahmin Edilen Doğru Şık</span>
+            <span id="predicted-letter" class="predicted-letter">-</span>
+          </div>
+
+          <div class="answer-card">
+            <div class="answer-card-title">Model Yanıtı</div>
+            <div id="answer-text" class="answer-text"></div>
+          </div>
+
+          <div id="choices-preview" class="choices-preview hidden">
+            <div class="answer-card-title">Algılanan Seçenekler</div>
+            <div id="choices-list" class="choices-list"></div>
+          </div>
+
+          <details class="prompt-details">
+            <summary>Modele Gönderilen İstem (Prompt)</summary>
+            <pre id="prompt-preview" class="prompt-pre"></pre>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- Alt Bölüm: Hazır Örnek Sorular -->
+    <section class="card examples-section">
+      <div class="examples-header">
+        <div>
+          <h2>Hazır Türkçe Sınav Sorusu Örnekleri</h2>
+          <p class="panel-desc">Tek tıkla soru editörünü doldurup sistemi test edebilirsiniz.</p>
+        </div>
+      </div>
+      <div id="examples-grid" class="examples-grid">
+        <!-- JS tarafından doldurulur -->
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>BİLGE-9B Turkish MMLU Exam Solver</strong> • Geliştirici:
+        <a href="https://huggingface.co/EngineerEren" target="_blank" rel="noopener noreferrer">EngineerEren</a>
+      </div>
+      <div class="footer-links">
+        <a href="https://huggingface.co/EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA" target="_blank" rel="noopener noreferrer">
+          EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA
+        </a>
+        <span>•</span>
+        <a href="https://huggingface.co/BILGEM-AI/Bilge-9B-base" target="_blank" rel="noopener noreferrer">
+          BILGEM-AI/Bilge-9B-base
+        </a>
+        <span>•</span>
+        <a href="https://huggingface.co/datasets/alibayram/turkish_mmlu" target="_blank" rel="noopener noreferrer">
+          alibayram/turkish_mmlu
+        </a>
+        <span>•</span>
+        <span>CC-BY-NC-4.0</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

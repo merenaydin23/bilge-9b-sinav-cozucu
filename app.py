@@ -1,21 +1,27 @@
-"""BİLGE-9B Turkish MMLU Exam Solver — Gradio Web Interface.
+"""BİLGE-9B Turkish MMLU Exam Solver — FastAPI Backend.
 
-Loads ``EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA`` (base model:
-``BILGEM-AI/Bilge-9B-base``) using Unsloth or PEFT, with a safe fallback
-mode so the UI can be launched and tested on devices without a CUDA GPU.
+Serves the custom static web interface and provides REST endpoints for
+uploading (.txt / .json) exam questions and running inference with
+``EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA`` (Base: ``BILGEM-AI/Bilge-9B-base``),
+with a safe Demo / Preview fallback when no CUDA GPU is present.
 """
 
 from __future__ import annotations
 
-import inspect
 import json
 import os
 import re
+import time
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import gradio as gr
+import uvicorn
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 MODEL_ID = "EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA"
 BASE_MODEL_ID = "BILGEM-AI/Bilge-9B-base"
@@ -28,211 +34,102 @@ BASE_MODEL_URL = f"https://huggingface.co/{BASE_MODEL_ID}"
 DATASET_URL = f"https://huggingface.co/datasets/{DATASET_ID}"
 
 MAX_SEQ_LENGTH = 1024
+MAX_UPLOAD_BYTES = 2 * 1024 * 1024
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 
-EXAMPLE_QUESTIONS: list[list[str]] = [
-    [
-        "Aşağıdakilerden hangisi Kurtuluş Savaşı döneminde imzalanan ve Doğu Cephesi'ni kapatan antlaşmadır?\n"
-        "A) Mudanya Ateşkes Antlaşması\n"
-        "B) Gümrü Antlaşması\n"
-        "C) Moskova Antlaşması\n"
-        "D) Kars Antlaşması\n"
-        "E) Ankara Antlaşması"
-    ],
-    [
-        "Bir sınıftaki öğrencilerin %40'ı kızdır. Sınıfa 6 kız öğrenci daha katıldığında kızların oranı %50 olmaktadır. Buna göre başlangıçta sınıfta kaç öğrenci vardır?\n"
-        "A) 20\n"
-        "B) 24\n"
-        "C) 30\n"
-        "D) 36\n"
-        "E) 40"
-    ],
-    [
-        "Aşağıdaki edebi akımlardan hangisi 'sanat için sanat' anlayışını benimseyerek biçim kusursuzluğuna ve musikiye öncelik vermiştir?\n"
-        "A) Realizm\n"
-        "B) Natüralizm\n"
-        "C) Parnasizm\n"
-        "D) Toplumcu Gerçekçilik\n"
-        "E) Egzistansiyalizm"
-    ],
-    [
-        "Sürtünmesiz yatay bir düzlemde durmakta olan 4 kg kütleli cisme 20 N büyüklüğünde yatay bir kuvvet 3 saniye boyunca uygulanıyor. Buna göre cismin 3. saniye sonundaki hızı kaç m/s olur?\n"
-        "A) 5\n"
-        "B) 10\n"
-        "C) 12\n"
-        "D) 15\n"
-        "E) 20"
-    ],
+
+@dataclass
+class ExampleItem:
+    id: str
+    category: str
+    title: str
+    question: str
+    demo_choice: str
+    demo_explanation: str
+
+
+EXAM_EXAMPLES: list[ExampleItem] = [
+    ExampleItem(
+        id="tarih-dogu-cephesi",
+        category="Tarih",
+        title="Kurtuluş Savaşı — Doğu Cephesi",
+        question=(
+            "Aşağıdakilerden hangisi Kurtuluş Savaşı döneminde imzalanan ve Doğu Cephesi'ni kapatan antlaşmadır?\n"
+            "A) Mudanya Ateşkes Antlaşması\n"
+            "B) Gümrü Antlaşması\n"
+            "C) Moskova Antlaşması\n"
+            "D) Kars Antlaşması\n"
+            "E) Ankara Antlaşması"
+        ),
+        demo_choice="B",
+        demo_explanation=(
+            "B) Gümrü Antlaşması\n\n"
+            "Önizleme Gerekçesi: 3 Aralık 1920 tarihinde TBMM Hükûmeti ile Ermenistan arasında imzalanan "
+            "Gümrü Antlaşması, TBMM'nin uluslararası alandaki ilk siyasi başarısı olup Doğu Cephesi'ni "
+            "fiilen kapatan antlaşmadır."
+        ),
+    ),
+    ExampleItem(
+        id="matematik-oran",
+        category="Matematik",
+        title="Yüzde ve Oran Problemi",
+        question=(
+            "Bir sınıftaki öğrencilerin %40'ı kızdır. Sınıfa 6 kız öğrenci daha katıldığında kızların oranı %50 olmaktadır. "
+            "Buna göre başlangıçta sınıfta kaç öğrenci vardır?\n"
+            "A) 20\n"
+            "B) 24\n"
+            "C) 30\n"
+            "D) 36\n"
+            "E) 40"
+        ),
+        demo_choice="C",
+        demo_explanation=(
+            "C) 30\n\n"
+            "Önizleme Gerekçesi: Başlangıçta sınıf mevcuduna x dersek kız sayısı 0.4x olur. "
+            "6 kız öğrenci eklendiğinde (0.4x + 6) / (x + 6) = 0.50 eşitliğinden 0.4x + 6 = 0.5x + 3, "
+            "buradan 0.1x = 3 ve x = 30 bulunur."
+        ),
+    ),
+    ExampleItem(
+        id="edebiyat-parnasizm",
+        category="Edebiyat",
+        title="Edebi Akımlar — Sanat Anlayışı",
+        question=(
+            "Aşağıdaki edebi akımlardan hangisi 'sanat için sanat' anlayışını benimseyerek biçim kusursuzluğuna ve musikiye öncelik vermiştir?\n"
+            "A) Realizm\n"
+            "B) Natüralizm\n"
+            "C) Parnasizm\n"
+            "D) Toplumcu Gerçekçilik\n"
+            "E) Egzistansiyalizm"
+        ),
+        demo_choice="C",
+        demo_explanation=(
+            "C) Parnasizm\n\n"
+            "Önizleme Gerekçesi: 19. yüzyılda Fransa'da romantizme tepki olarak doğan Parnasizm akımı, "
+            "şiirde 'sanat için sanat' ilkesini, biçim mükemmelliğini, ölçü/uyak titizliğini ve ritmi ön planda tutar."
+        ),
+    ),
+    ExampleItem(
+        id="fizik-dinamik",
+        category="Fizik",
+        title="Newton'un Hareket Yasaları",
+        question=(
+            "Sürtünmesiz yatay bir düzlemde durmakta olan 4 kg kütleli cisme 20 N büyüklüğünde yatay bir kuvvet "
+            "3 saniye boyunca uygulanıyor. Buna göre cismin 3. saniye sonundaki hızı kaç m/s olur?\n"
+            "A) 5\n"
+            "B) 10\n"
+            "C) 12\n"
+            "D) 15\n"
+            "E) 20"
+        ),
+        demo_choice="D",
+        demo_explanation=(
+            "D) 15\n\n"
+            "Önizleme Gerekçesi: F = m · a bağıntısından ivme a = 20 / 4 = 5 m/s² olur. "
+            "Başlangıçta durgun (v₀ = 0) cismin t = 3 s sonundaki hızı v = a · t = 5 · 3 = 15 m/s olarak hesaplanır."
+        ),
+    ),
 ]
-
-CUSTOM_CSS = """
-:root, .gradio-container {
-    --body-background-fill: #D8F1FB !important;
-    --background-fill-primary: #FFFFFF !important;
-    --background-fill-secondary: #F0F9FF !important;
-    --block-background-fill: #FFFFFF !important;
-    --block-border-color: #BAE6FD !important;
-    --block-label-background-fill: #E0F2FE !important;
-    --block-label-text-color: #0369A1 !important;
-    --block-title-text-color: #0F172A !important;
-    --body-text-color: #0F172A !important;
-    --body-text-color-subdued: #334155 !important;
-    --color-accent: #0284C7 !important;
-    --button-primary-background-fill: #0284C7 !important;
-    --button-primary-background-fill-hover: #0369A1 !important;
-    --button-primary-text-color: #FFFFFF !important;
-    --button-secondary-background-fill: #E0F2FE !important;
-    --button-secondary-background-fill-hover: #BAE6FD !important;
-    --button-secondary-text-color: #0F172A !important;
-    --input-background-fill: #FFFFFF !important;
-    --input-border-color: #7DD3FC !important;
-    --input-border-color-focus: #0284C7 !important;
-}
-
-body, .gradio-container {
-    background-color: #D8F1FB !important;
-    color: #0F172A !important;
-    font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif !important;
-}
-
-.app-shell {
-    max-width: 1120px !important;
-    margin: 0 auto !important;
-    padding: 20px 16px 36px 16px !important;
-}
-
-.hero-card, .surface-card {
-    background: #FFFFFF !important;
-    border: 1px solid #BAE6FD !important;
-    border-radius: 16px !important;
-    padding: 20px 24px !important;
-    box-shadow: 0 6px 24px rgba(2, 132, 199, 0.08) !important;
-    color: #0F172A !important;
-}
-
-.hero-header {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 16px;
-}
-
-.hero-title {
-    margin: 0 0 6px 0;
-    font-size: 1.7rem;
-    font-weight: 800;
-    color: #0F172A;
-    letter-spacing: -0.02em;
-}
-
-.hero-subtitle {
-    margin: 0;
-    font-size: 0.98rem;
-    line-height: 1.5;
-    color: #334155;
-}
-
-.meta-pills {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 14px;
-}
-
-.meta-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 12px;
-    border-radius: 999px;
-    background: #F0F9FF;
-    border: 1px solid #BAE6FD;
-    color: #0F172A;
-    font-size: 0.85rem;
-    font-weight: 600;
-    text-decoration: none !important;
-}
-
-.meta-pill a {
-    color: #0284C7 !important;
-    font-weight: 700;
-    text-decoration: none;
-}
-
-.meta-pill a:hover {
-    text-decoration: underline;
-}
-
-.status-banner {
-    margin-top: 14px;
-    padding: 12px 16px;
-    border-radius: 12px;
-    font-size: 0.92rem;
-    line-height: 1.5;
-    font-weight: 500;
-}
-
-.status-ready {
-    background: #ECFEFF;
-    border: 1px solid #67E8F9;
-    color: #0F172A;
-}
-
-.status-demo {
-    background: #F0F9FF;
-    border: 1px solid #7DD3FC;
-    color: #0F172A;
-}
-
-.answer-badge {
-    display: inline-block;
-    padding: 8px 16px;
-    border-radius: 10px;
-    background: #0284C7;
-    color: #FFFFFF;
-    font-weight: 700;
-    font-size: 1rem;
-    margin-bottom: 10px;
-}
-
-.footer-note {
-    text-align: center;
-    color: #1E293B;
-    font-size: 0.88rem;
-    margin-top: 16px;
-}
-
-.footer-note a {
-    color: #0284C7 !important;
-    font-weight: 700;
-    text-decoration: none;
-}
-
-.footer-note a:hover {
-    text-decoration: underline;
-}
-
-label, .label-wrap span, .prose, .prose p, .prose li, .prose strong {
-    color: #0F172A !important;
-}
-
-textarea, input {
-    color: #0F172A !important;
-    background-color: #FFFFFF !important;
-}
-
-button.primary {
-    background: #0284C7 !important;
-    color: #FFFFFF !important;
-    border: none !important;
-    font-weight: 700 !important;
-    border-radius: 10px !important;
-}
-
-button.primary:hover {
-    background: #0369A1 !important;
-}
-"""
 
 
 @dataclass
@@ -247,40 +144,45 @@ class ModelState:
     status_detail: str = ""
 
 
-def load_model_safely() -> ModelState:
-    """Load the LoRA fine-tuned BİLGE-9B model when CUDA is available.
+class SolveRequest(BaseModel):
+    question: str = Field(..., min_length=1, description="Çoktan seçmeli sınav sorusu ve şıkları")
+    max_new_tokens: int = Field(default=192, ge=16, le=512)
+    temperature: float = Field(default=0.1, ge=0.0, le=1.5)
+    top_p: float = Field(default=0.9, ge=0.1, le=1.0)
 
-    Never raises on CPU-only or missing-dependency environments so that the
-    web UI remains accessible for layout, upload, and prompt testing.
+
+def load_model_safely() -> ModelState:
+    """Load the QLoRA fine-tuned BİLGE-9B model when CUDA is available.
+
+    Falls back safely to Demo / Preview mode on CPU-only environments or when
+    optional GPU packages are not installed.
     """
     try:
         import torch
     except Exception as exc:
         return ModelState(
             backend="demo",
-            device_label="Python / Demo Modu (PyTorch yüklü değil)",
+            device_label="CPU / Demo Modu (PyTorch yüklü değil)",
             is_ready=False,
             status_detail=(
-                "PyTorch ortamda bulunamadı; arayüz güvenli Demo/Önizleme modunda açıldı. "
-                f"Detay: {exc}"
+                "PyTorch kurulu olmadığı için sistem Demo / Önizleme modunda çalışıyor. "
+                f"Canlı çıkarım için CUDA ortamında requirements.txt bağımlılıklarını kurun. ({exc})"
             ),
         )
 
     if not torch.cuda.is_available():
         return ModelState(
             backend="demo",
-            device_label="CPU / Demo Modu (CUDA GPU algılanmadı)",
+            device_label="CPU / Demo Modu (CUDA GPU yok)",
             is_ready=False,
             status_detail=(
-                "Bu cihazda CUDA destekli GPU bulunamadı. 9B parametreli modelin 4-bit "
-                "çıkarımı (inference) için CUDA GPU gerekir; arayüz test ve dosya yükleme "
-                "için Demo modunda çalışıyor."
+                "CUDA destekli GPU algılanmadı. 9B parametreli BİLGE-9B LoRA modeli için "
+                "CUDA GPU gereklidir; arayüz güvenli Demo / Önizleme modunda çalışıyor."
             ),
         )
 
     gpu_name = torch.cuda.get_device_name(0)
 
-    # 1. Preferred path: Unsloth FastLanguageModel (matches training stack)
     try:
         from unsloth import FastLanguageModel
 
@@ -294,14 +196,13 @@ def load_model_safely() -> ModelState:
             model=model,
             tokenizer=tokenizer,
             backend="unsloth",
-            device_label=f"{gpu_name} (Unsloth 4-bit)",
+            device_label=f"{gpu_name} • Unsloth 4-bit",
             is_ready=True,
-            status_detail=f"Model Unsloth 4-bit ile {gpu_name} üzerinde başarıyla yüklendi.",
+            status_detail=f"Model Unsloth 4-bit ile {gpu_name} üzerinde canlı çıkarıma hazır.",
         )
     except Exception as unsloth_exc:
         unsloth_error = str(unsloth_exc)
 
-    # 2. Fallback path: Hugging Face Transformers + PEFT
     try:
         from peft import PeftModel
         from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -332,27 +233,24 @@ def load_model_safely() -> ModelState:
             model=model,
             tokenizer=tokenizer,
             backend="peft",
-            device_label=f"{gpu_name} (Transformers + PEFT)",
+            device_label=f"{gpu_name} • Transformers + PEFT",
             is_ready=True,
-            status_detail=(
-                f"Model Transformers + PEFT ile {gpu_name} üzerinde yüklendi "
-                f"(Unsloth atlandı: {unsloth_error})."
-            ),
+            status_detail=f"Model Transformers + PEFT ile {gpu_name} üzerinde canlı çıkarıma hazır.",
         )
     except Exception as peft_exc:
         return ModelState(
             backend="demo",
-            device_label=f"{gpu_name} (Model Yüklenemedi - Demo Modu)",
+            device_label=f"{gpu_name} • Demo Modu (Model Yüklenemedi)",
             is_ready=False,
             status_detail=(
-                "CUDA GPU algılandı ancak model yüklenirken hata oluştu; arayüz Demo modunda "
-                f"açıldı. Unsloth hatası: {unsloth_error} | PEFT hatası: {peft_exc}"
+                "CUDA GPU algılandı ancak model yüklenemedi; güvenli Demo moduna geçildi. "
+                f"Unsloth: {unsloth_error} | PEFT: {peft_exc}"
             ),
         )
 
 
 def _format_json_record(record: dict[str, Any]) -> str:
-    """Convert a single JSON question dictionary into formatted Turkish exam text."""
+    """Convert a JSON exam dictionary into formatted Turkish multiple-choice text."""
     lowered = {str(k).lower(): v for k, v in record.items()}
 
     question = ""
@@ -394,57 +292,18 @@ def _format_json_record(record: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def parse_uploaded_file(file_obj: Any) -> tuple[str, str]:
-    """Read an uploaded .txt or .json file and return (question_text, status_note)."""
-    if file_obj is None:
-        return "", "Henüz dosya seçilmedi."
-
-    file_path = Path(file_obj.name if hasattr(file_obj, "name") else str(file_obj))
-    if not file_path.exists():
-        return "", "Yüklenen dosya okunamadı."
-
-    suffix = file_path.suffix.lower()
-    try:
-        raw_content = file_path.read_text(encoding="utf-8").strip()
-    except UnicodeDecodeError:
-        raw_content = file_path.read_text(encoding="utf-8-sig", errors="replace").strip()
-
-    if not raw_content:
-        return "", f"`{file_path.name}` dosyası boş görünüyor."
-
-    if suffix == ".txt":
-        return raw_content, f"`{file_path.name}` (.txt) başarıyla yüklendi."
-
-    if suffix == ".json":
-        try:
-            parsed = json.loads(raw_content)
-        except json.JSONDecodeError as exc:
-            return raw_content, f"JSON ayrıştırma hatası ({exc}); ham metin kutuya aktarıldı."
-
-        if isinstance(parsed, dict):
-            return _format_json_record(parsed), f"`{file_path.name}` (.json) başarıyla yüklendi."
-
-        if isinstance(parsed, list) and parsed:
-            first_item = parsed[0]
-            formatted = (
-                _format_json_record(first_item)
-                if isinstance(first_item, dict)
-                else str(first_item)
-            )
-            extra = (
-                f" (Dosyada {len(parsed)} soru bulundu, ilk soru yüklendi.)"
-                if len(parsed) > 1
-                else ""
-            )
-            return formatted, f"`{file_path.name}` (.json) başarıyla yüklendi.{extra}"
-
-        return raw_content, f"`{file_path.name}` okundu ancak soru alanı algılanamadı."
-
-    return raw_content, f"Desteklenen uzantılar `.txt` ve `.json` şeklindedir (`{file_path.name}` ham metin olarak okundu)."
+def parse_choices(question_text: str) -> dict[str, str]:
+    """Extract A-E options from a pasted or uploaded question block."""
+    choices: dict[str, str] = {}
+    for line in question_text.splitlines():
+        match = re.match(r"^\s*([A-Ea-e])[\)\.\:\-]\s+(.+)$", line.strip())
+        if match:
+            choices[match.group(1).upper()] = match.group(2).strip()
+    return choices
 
 
 def build_prompt(question_text: str) -> str:
-    """Create the exact Turkish multiple-choice prompt used during QLoRA fine-tuning."""
+    """Create the exact prompt format used during BİLGE-9B QLoRA fine-tuning."""
     return (
         "Aşağıdaki çoktan seçmeli sınav sorusunu incele ve kesin doğru cevabı ver.\n\n"
         f"{question_text.strip()}\n\n"
@@ -453,7 +312,7 @@ def build_prompt(question_text: str) -> str:
 
 
 def extract_predicted_choice(response_text: str) -> str | None:
-    """Extract the leading multiple-choice letter (A-E) if present."""
+    """Extract the leading choice letter (A-E) from model output."""
     patterns = (
         r"(?:Doğru\s*Cevap|Cevap|Yanıt)\s*[:\-]?\s*\**\s*([A-E])\b",
         r"^\s*\**\s*([A-E])(?:[\)\.\:\s]|$)",
@@ -465,244 +324,264 @@ def extract_predicted_choice(response_text: str) -> str | None:
     return None
 
 
-def solve_question(
-    question_text: str,
-    max_new_tokens: int,
-    temperature: float,
-    top_p: float,
-    state: ModelState,
-) -> tuple[str, str]:
-    """Run model inference on the exam question or return a safe demo preview."""
-    cleaned = (question_text or "").strip()
-    if not cleaned:
-        return (
-            "<div class='status-banner status-demo'>Lütfen önce bir soru yazın, "
-            "hazır örneklerden birini seçin veya <code>.txt</code> / <code>.json</code> dosyası yükleyin.</div>",
-            "",
+def _normalize_text(text: str) -> str:
+    return re.sub(r"\s+", " ", text.strip().lower())
+
+
+def _build_demo_response(question_text: str, prompt: str, parsed_choices: dict[str, str]) -> dict[str, Any]:
+    """Return a transparent, realistic Demo / Preview response when CUDA is absent."""
+    normalized_input = _normalize_text(question_text)
+
+    for example in EXAM_EXAMPLES:
+        if _normalize_text(example.question) == normalized_input:
+            return {
+                "mode": "demo",
+                "predicted_choice": example.demo_choice,
+                "answer": example.demo_explanation,
+                "prompt": prompt,
+                "parsed_choices": parsed_choices,
+                "notice": (
+                    "Demo / Önizleme Modu: CUDA GPU bulunmadığı için canlı 9B model yerine "
+                    "örnek soruya ait doğrulanmış önizleme yanıtı gösterilmektedir."
+                ),
+            }
+
+    choice_count = len(parsed_choices)
+    if choice_count > 0:
+        first_choice = next(iter(parsed_choices))
+        choices_summary = ", ".join(f"{k})" for k in parsed_choices.keys())
+        answer = (
+            f"Demo Önizleme — {choice_count} seçenek algılandı ({choices_summary}).\n\n"
+            "Bu cihazda CUDA destekli GPU bulunmadığından `EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA` "
+            "modeli çalıştırılmadı. Soru ve şıklar başarıyla ayrıştırılarak modelin eğitim formatına "
+            "uygun istem (prompt) oluşturuldu.\n\n"
+            f"Algılanan ilk şık: {first_choice}) {parsed_choices[first_choice]}"
+        )
+    else:
+        answer = (
+            "Demo Önizleme — Soru metni alındı (A-E formatında ayrı şık satırı algılanmadı).\n\n"
+            "CUDA destekli GPU ortamında `EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA` modeli "
+            "aşağıdaki standart istem üzerinden çıkarım üretecektir."
         )
 
-    prompt = build_prompt(cleaned)
+    return {
+        "mode": "demo",
+        "predicted_choice": None,
+        "answer": answer,
+        "prompt": prompt,
+        "parsed_choices": parsed_choices,
+        "notice": (
+            "Demo / Önizleme Modu: Gerçek model çıkarımı için NVIDIA CUDA GPU gereklidir. "
+            "Arayüz, dosya yükleme ve istem biçimlendirme aktif olarak test edilebilir."
+        ),
+    }
 
-    if not state.is_ready or state.model is None or state.tokenizer is None:
-        badge_html = (
-            "<div class='status-banner status-demo'>"
-            "<strong>Demo / Önizleme Modu:</strong> CUDA GPU veya model ağırlıkları aktif olmadığı için "
-            "canlı model çıkarımı çalıştırılmadı. Aşağıda modele gönderilecek formatlı istem (prompt) önizlemesi yer alır."
-            "</div>"
+
+MODEL_STATE = ModelState()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    global MODEL_STATE
+    MODEL_STATE = load_model_safely()
+    yield
+
+
+app = FastAPI(
+    title="BİLGE-9B Turkish MMLU Exam Solver API",
+    description="FastAPI REST API & web frontend for EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA.",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@app.get("/", include_in_schema=False)
+async def serve_index() -> FileResponse:
+    """Serve the corporate web frontend."""
+    index_path = STATIC_DIR / "index.html"
+    if not index_path.exists():
+        raise HTTPException(status_code=404, detail="Frontend index.html bulunamadı.")
+    return FileResponse(index_path)
+
+
+@app.get("/api/health")
+async def get_health() -> dict[str, Any]:
+    """Return runtime hardware/model status and repository metadata."""
+    return {
+        "status": "ok",
+        "mode": "live" if MODEL_STATE.is_ready else "demo",
+        "is_ready": MODEL_STATE.is_ready,
+        "backend": MODEL_STATE.backend,
+        "device_label": MODEL_STATE.device_label,
+        "status_detail": MODEL_STATE.status_detail,
+        "model_id": MODEL_ID,
+        "base_model_id": BASE_MODEL_ID,
+        "dataset_id": DATASET_ID,
+        "links": {
+            "developer_name": DEVELOPER_NAME,
+            "developer_url": DEVELOPER_URL,
+            "model_url": MODEL_URL,
+            "base_model_url": BASE_MODEL_URL,
+            "dataset_url": DATASET_URL,
+        },
+    }
+
+
+@app.get("/api/examples")
+async def get_examples() -> dict[str, Any]:
+    """Return curated Turkish multiple-choice exam questions for one-click testing."""
+    return {
+        "examples": [
+            {
+                "id": item.id,
+                "category": item.category,
+                "title": item.title,
+                "question": item.question,
+            }
+            for item in EXAM_EXAMPLES
+        ]
+    }
+
+
+@app.post("/api/upload")
+async def upload_question_file(file: UploadFile = File(...)) -> dict[str, Any]:
+    """Parse an uploaded .txt or .json question file and return formatted text."""
+    filename = file.filename or "soru.txt"
+    suffix = Path(filename).suffix.lower()
+
+    if suffix not in {".txt", ".json"}:
+        raise HTTPException(
+            status_code=400,
+            detail="Yalnızca .txt ve .json formatındaki soru dosyaları desteklenir.",
         )
-        preview = (
-            f"### Durum\n{state.status_detail}\n\n"
-            "### Modele Gönderilecek İstek (Prompt Önizlemesi)\n"
-            f"```text\n{prompt}\n```"
-        )
-        return badge_html, preview
+
+    raw_bytes = await file.read()
+    if len(raw_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Dosya boyutu 2 MB sınırını aşıyor.")
+
+    try:
+        raw_text = raw_bytes.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        raw_text = raw_bytes.decode("utf-8-sig", errors="replace").strip()
+
+    if not raw_text:
+        raise HTTPException(status_code=400, detail="Yüklenen dosya boş görünüyor.")
+
+    if suffix == ".txt":
+        return {
+            "filename": filename,
+            "question_text": raw_text,
+            "questions": [raw_text],
+            "question_count": 1,
+            "message": f"{filename} (.txt) başarıyla yüklendi.",
+        }
+
+    try:
+        parsed = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=400, detail=f"Geçersiz JSON biçimi: {exc}") from exc
+
+    if isinstance(parsed, dict):
+        formatted = _format_json_record(parsed)
+        return {
+            "filename": filename,
+            "question_text": formatted,
+            "questions": [formatted],
+            "question_count": 1,
+            "message": f"{filename} (.json) başarıyla ayrıştırıldı.",
+        }
+
+    if isinstance(parsed, list) and parsed:
+        questions = [
+            _format_json_record(item) if isinstance(item, dict) else str(item).strip()
+            for item in parsed
+        ]
+        questions = [q for q in questions if q]
+        if not questions:
+            raise HTTPException(status_code=400, detail="JSON listesinde geçerli soru bulunamadı.")
+        extra = f" ({len(questions)} soru bulundu, ilk soru yüklendi.)" if len(questions) > 1 else ""
+        return {
+            "filename": filename,
+            "question_text": questions[0],
+            "questions": questions,
+            "question_count": len(questions),
+            "message": f"{filename} (.json) başarıyla ayrıştırıldı.{extra}",
+        }
+
+    raise HTTPException(
+        status_code=400,
+        detail="JSON dosyası bir soru nesnesi veya soru nesneleri listesi içermelidir.",
+    )
+
+
+@app.post("/api/solve")
+async def solve_question(payload: SolveRequest) -> dict[str, Any]:
+    """Solve a Turkish multiple-choice question or return a safe Demo preview."""
+    question_text = payload.question.strip()
+    if not question_text:
+        raise HTTPException(status_code=400, detail="Lütfen geçerli bir soru metni girin.")
+
+    started = time.perf_counter()
+    prompt = build_prompt(question_text)
+    parsed_choices = parse_choices(question_text)
+
+    if not MODEL_STATE.is_ready or MODEL_STATE.model is None or MODEL_STATE.tokenizer is None:
+        result = _build_demo_response(question_text, prompt, parsed_choices)
+        result["latency_ms"] = round((time.perf_counter() - started) * 1000, 1)
+        result["device_label"] = MODEL_STATE.device_label
+        result["backend"] = MODEL_STATE.backend
+        return result
 
     try:
         import torch
 
-        inputs = state.tokenizer(prompt, return_tensors="pt")
-        device = next(state.model.parameters()).device
+        inputs = MODEL_STATE.tokenizer(prompt, return_tensors="pt")
+        device = next(MODEL_STATE.model.parameters()).device
         inputs = {k: v.to(device) for k, v in inputs.items()}
 
-        do_sample = temperature > 0.0
+        do_sample = payload.temperature > 0.0
         gen_kwargs: dict[str, Any] = {
-            "max_new_tokens": int(max_new_tokens),
+            "max_new_tokens": payload.max_new_tokens,
             "do_sample": do_sample,
-            "pad_token_id": state.tokenizer.pad_token_id or state.tokenizer.eos_token_id,
+            "use_cache": True,
+            "pad_token_id": MODEL_STATE.tokenizer.pad_token_id or MODEL_STATE.tokenizer.eos_token_id,
         }
         if do_sample:
-            gen_kwargs["temperature"] = float(temperature)
-            gen_kwargs["top_p"] = float(top_p)
+            gen_kwargs["temperature"] = payload.temperature
+            gen_kwargs["top_p"] = payload.top_p
 
         with torch.no_grad():
-            outputs = state.model.generate(**inputs, **gen_kwargs)
+            outputs = MODEL_STATE.model.generate(**inputs, **gen_kwargs)
 
         prompt_len = inputs["input_ids"].shape[-1]
         generated_tokens = outputs[0][prompt_len:]
-        answer_text = state.tokenizer.decode(generated_tokens, skip_special_tokens=True).strip()
+        answer_text = MODEL_STATE.tokenizer.decode(generated_tokens, skip_special_tokens=True).strip()
 
         if not answer_text:
-            answer_text = "Model boş yanıt üretti. Lütfen maksimum token sayısını artırarak tekrar deneyin."
+            answer_text = "Model boş yanıt üretti. Maksimum token değerini artırarak tekrar deneyin."
 
-        choice = extract_predicted_choice(answer_text)
-        if choice:
-            badge_html = f"<div class='answer-badge'>Tahmin Edilen Şık: {choice}</div>"
-        else:
-            badge_html = "<div class='answer-badge'>Yanıt Üretildi</div>"
-
-        return badge_html, answer_text
+        return {
+            "mode": "live",
+            "predicted_choice": extract_predicted_choice(answer_text),
+            "answer": answer_text,
+            "prompt": prompt,
+            "parsed_choices": parsed_choices,
+            "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+            "device_label": MODEL_STATE.device_label,
+            "backend": MODEL_STATE.backend,
+            "notice": None,
+        }
     except Exception as exc:
-        error_html = (
-            "<div class='status-banner status-demo'>"
-            f"<strong>Çıkarım Hatası:</strong> Yanıt üretilirken bir sorun oluştu: <code>{exc}</code>"
-            "</div>"
-        )
-        return error_html, ""
+        raise HTTPException(
+            status_code=500,
+            detail=f"Model çıkarımı sırasında hata oluştu: {exc}",
+        ) from exc
 
-
-def create_interface(state: ModelState) -> tuple[gr.Blocks, dict[str, Any]]:
-    """Build the Gradio Blocks UI and return (blocks, theme_kwargs)."""
-    theme = gr.themes.Soft(
-        primary_hue="sky",
-        secondary_hue="sky",
-        neutral_hue="slate",
-    )
-
-    blocks_params = inspect.signature(gr.Blocks.__init__).parameters
-    blocks_kwargs: dict[str, Any] = {"title": "BİLGE-9B | Türkçe Sınav Çözücü"}
-    launch_style_kwargs: dict[str, Any] = {}
-
-    if "theme" in blocks_params:
-        blocks_kwargs["theme"] = theme
-    else:
-        launch_style_kwargs["theme"] = theme
-
-    if "css" in blocks_params:
-        blocks_kwargs["css"] = CUSTOM_CSS
-    else:
-        launch_style_kwargs["css"] = CUSTOM_CSS
-
-    status_class = "status-ready" if state.is_ready else "status-demo"
-    status_prefix = "Model Hazır" if state.is_ready else "Güvenli Demo Modu"
-
-    with gr.Blocks(**blocks_kwargs) as demo:
-        with gr.Column(elem_classes=["app-shell"]):
-            gr.HTML(
-                f"""
-                <div class="hero-card">
-                    <div class="hero-header">
-                        <div>
-                            <h1 class="hero-title">BİLGE-9B Türkçe Sınav Çözücü</h1>
-                            <p class="hero-subtitle">
-                                TÜBİTAK BİLGEM temel modeli üzerine <code>alibayram/turkish_mmlu</code> veri setiyle
-                                QLoRA ince ayarı yapılmış çoktan seçmeli Türkçe sınav soru çözüm arayüzü.
-                            </p>
-                        </div>
-                    </div>
-                    <div class="meta-pills">
-                        <span class="meta-pill">Geliştirici: <a href="{DEVELOPER_URL}" target="_blank" rel="noopener noreferrer">{DEVELOPER_NAME}</a></span>
-                        <span class="meta-pill">LoRA Modeli: <a href="{MODEL_URL}" target="_blank" rel="noopener noreferrer">{MODEL_ID}</a></span>
-                        <span class="meta-pill">Temel Model: <a href="{BASE_MODEL_URL}" target="_blank" rel="noopener noreferrer">{BASE_MODEL_ID}</a></span>
-                        <span class="meta-pill">Veri Seti: <a href="{DATASET_URL}" target="_blank" rel="noopener noreferrer">{DATASET_ID}</a></span>
-                    </div>
-                    <div class="status-banner {status_class}">
-                        <strong>{status_prefix} ({state.device_label}):</strong> {state.status_detail}
-                    </div>
-                </div>
-                """
-            )
-
-            with gr.Row(equal_height=False):
-                with gr.Column(scale=6, elem_classes=["surface-card"]):
-                    question_input = gr.Textbox(
-                        label="Soru ve Şıklar",
-                        placeholder=(
-                            "Soruyu ve A, B, C, D, E şıklarını buraya yapıştırın...\n\n"
-                            "Örnek:\n"
-                            "Türkiye'nin başkenti neresidir?\n"
-                            "A) İstanbul\nB) Ankara\nC) İzmir\nD) Bursa\nE) Antalya"
-                        ),
-                        lines=9,
-                    )
-
-                    file_upload = gr.File(
-                        label="Veya Soru Dosyası Yükleyin (.txt / .json)",
-                        file_types=[".txt", ".json"],
-                        type="filepath",
-                    )
-                    file_status = gr.Markdown(value="", visible=True)
-
-                    with gr.Accordion("Gelişmiş Üretim Ayarları", open=False):
-                        max_tokens_slider = gr.Slider(
-                            minimum=32,
-                            maximum=512,
-                            value=192,
-                            step=16,
-                            label="Maksimum Yeni Token (max_new_tokens)",
-                        )
-                        temperature_slider = gr.Slider(
-                            minimum=0.0,
-                            maximum=1.0,
-                            value=0.1,
-                            step=0.05,
-                            label="Sıcaklık (temperature — 0 daha tutarlı sonuç verir)",
-                        )
-                        top_p_slider = gr.Slider(
-                            minimum=0.1,
-                            maximum=1.0,
-                            value=0.9,
-                            step=0.05,
-                            label="Top-P",
-                        )
-
-                    with gr.Row():
-                        clear_btn = gr.Button("Temizle", variant="secondary")
-                        solve_btn = gr.Button("Soruyu Çöz", variant="primary")
-
-                with gr.Column(scale=5, elem_classes=["surface-card"]):
-                    answer_badge = gr.HTML(
-                        value="<div class='status-banner status-demo'>Çözüm sonucu burada görüntülenecek.</div>"
-                    )
-                    answer_output = gr.Markdown(
-                        label="Model Çözümü",
-                        value="Bir soru girip **Soruyu Çöz** butonuna tıklayın veya aşağıdan hazır bir örnek seçin.",
-                    )
-
-            with gr.Column(elem_classes=["surface-card"]):
-                gr.Examples(
-                    examples=EXAMPLE_QUESTIONS,
-                    inputs=[question_input],
-                    label="Tek Tıkla Test İçin Hazır Türkçe Sınav Soruları",
-                    examples_per_page=4,
-                )
-
-            gr.HTML(
-                f"""
-                <div class="footer-note">
-                    Geliştirici: <a href="{DEVELOPER_URL}" target="_blank" rel="noopener noreferrer">{DEVELOPER_NAME}</a>
-                    &nbsp;•&nbsp;
-                    Model: <a href="{MODEL_URL}" target="_blank" rel="noopener noreferrer">{MODEL_ID}</a>
-                    &nbsp;•&nbsp;
-                    Lisans: CC-BY-NC-4.0
-                </div>
-                """
-            )
-
-        file_upload.change(
-            fn=parse_uploaded_file,
-            inputs=[file_upload],
-            outputs=[question_input, file_status],
-        )
-
-        solve_btn.click(
-            fn=lambda q, m, t, p: solve_question(q, m, t, p, state),
-            inputs=[question_input, max_tokens_slider, temperature_slider, top_p_slider],
-            outputs=[answer_badge, answer_output],
-        )
-
-        clear_btn.click(
-            fn=lambda: (
-                "",
-                None,
-                "",
-                "<div class='status-banner status-demo'>Çözüm sonucu burada görüntülenecek.</div>",
-                "Bir soru girip **Soruyu Çöz** butonuna tıklayın veya aşağıdan hazır bir örnek seçin.",
-            ),
-            inputs=[],
-            outputs=[question_input, file_upload, file_status, answer_badge, answer_output],
-        )
-
-    return demo, launch_style_kwargs
-
-
-MODEL_STATE = load_model_safely()
-demo, LAUNCH_STYLE_KWARGS = create_interface(MODEL_STATE)
 
 if __name__ == "__main__":
-    server_name = os.getenv("GRADIO_SERVER_NAME", "127.0.0.1")
-    server_port = int(os.getenv("GRADIO_SERVER_PORT", "7860"))
-    demo.launch(
-        server_name=server_name,
-        server_port=server_port,
-        **LAUNCH_STYLE_KWARGS,
-    )
+    host = os.getenv("HOST", "127.0.0.1")
+    port = int(os.getenv("PORT", "8000"))
+    uvicorn.run("app:app", host=host, port=port, reload=False)
