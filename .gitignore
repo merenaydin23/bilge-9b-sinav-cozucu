@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Environment variables & tokens (never commit secrets)
+.env
+.env.*
+*.token
+huggingface_token.txt
+
+# Jupyter Notebook checkpoints
+.ipynb_checkpoints/
+
+# Hugging Face / model cache & outputs
+.cache/
+outputs/
+wandb/
+flagged/
+gradio_cached_examples/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
