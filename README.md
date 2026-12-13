@@ -1,5 +1,6 @@
 # BİLGE-9B Turkish MMLU Exam Solver | Türkçe Sınav Çözücü
 
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/merenaydin23/bilge-9b-sinav-cozucu/blob/main/colab_run.ipynb)
 [![Hugging Face Model](https://img.shields.io/badge/Hugging%20Face-Bilge--9B--Turkish--MMLU--Sinav--LoRA-0284C7?logo=huggingface)](https://huggingface.co/EngineerEren/Bilge-9B-Turkish-MMLU-Sinav-LoRA)
 [![Base Model](https://img.shields.io/badge/Base%20Model-BILGEM--AI%2FBilge--9B--base-0369A1)](https://huggingface.co/BILGEM-AI/Bilge-9B-base)
 [![Dataset](https://img.shields.io/badge/Dataset-alibayram%2Fturkish__mmlu-0EA5E9)](https://huggingface.co/datasets/alibayram/turkish_mmlu)
@@ -36,6 +37,7 @@ This repository delivers a FastAPI REST backend and a bespoke HTML/CSS/JavaScrip
 | `POST` | `/api/connection/check` | Validates `HF_TOKEN` against Hugging Face without storing secrets |
 | `POST` | `/api/upload` | Parses uploaded `.txt` or `.json` question files |
 | `POST` | `/api/solve` | Runs single-question inference (or Demo preview when no CUDA GPU is available) |
+| `POST` | `/api/inference` | HF-compatible inference endpoint for remote Colab / tunnel bridging |
 | `POST` | `/api/benchmark` | Evaluates a multi-question JSON test set and returns accuracy metrics & row analysis |
 
 ### Model Architecture & Fine-Tuning Details
@@ -87,6 +89,7 @@ This repository delivers a FastAPI REST backend and a bespoke HTML/CSS/JavaScrip
 ```text
 bilge-9b-sinav-cozucu/
 ├── app.py                  # FastAPI REST API + HF Cloud / Unsloth / PEFT router
+├── colab_run.ipynb         # One-click Google Colab T4 GPU launcher & tunnel bridge
 ├── sample_tarih_20.json    # 20-question Turkish History benchmark set (KPSS/AYT)
 ├── .env.example            # Environment template (HF_TOKEN, HF_ENDPOINT_URL)
 ├── static/

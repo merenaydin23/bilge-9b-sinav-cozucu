@@ -383,10 +383,9 @@ async def call_hf_inference_api(
         "options": {"wait_for_model": True},
     }
 
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Content-Type": "application/json",
-    }
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
 
     try:
         async with httpx.AsyncClient(timeout=65.0) as client:
@@ -662,18 +661,27 @@ async def serve_index() -> FileResponse:
     return FileResponse(index_path)
 
 
+def _is_custom_endpoint(endpoint_url: str) -> bool:
+    return bool(
+        endpoint_url
+        and endpoint_url != DEFAULT_HF_ENDPOINT_URL
+        and not endpoint_url.startswith("https://router.huggingface.co/")
+    )
+
+
 @app.get("/api/health")
 async def get_health() -> dict[str, Any]:
     """Return runtime cloud/local hardware status and repository metadata."""
     cloud_token, endpoint_url = get_cloud_config()
     has_env_token = bool(cloud_token)
+    has_custom_url = _is_custom_endpoint(endpoint_url)
 
-    if has_env_token:
+    if has_env_token or has_custom_url:
         mode = "cloud"
         is_ready = True
-        backend = "hf-inference-api"
-        device_label = "HF Bulut API • Aktif"
-        status_detail = f"Ortam (.env) HF_TOKEN ile bulut endpoint'ine bağlı: {endpoint_url}"
+        backend = "cloud-endpoint"
+        device_label = "Bulut GPU • Aktif"
+        status_detail = f"Bulut endpoint'ine bağlı: {endpoint_url}"
     elif MODEL_STATE.is_ready:
         mode = "live"
         is_ready = True
@@ -837,9 +845,10 @@ async def solve_question(payload: SolveRequest) -> dict[str, Any]:
     parsed_choices = parse_choices(question_text)
 
     cloud_token, endpoint_url = get_cloud_config(payload.hf_token, payload.hf_endpoint_url)
+    use_cloud = bool(cloud_token) or _is_custom_endpoint(endpoint_url)
 
-    # 1. Hugging Face Cloud Inference API
-    if cloud_token:
+    # 1. Cloud Inference API (HF Router or Colab / Custom Endpoint)
+    if use_cloud:
         answer_text = await call_hf_inference_api(
             prompt=prompt,
             token=cloud_token,
@@ -892,6 +901,31 @@ async def solve_question(payload: SolveRequest) -> dict[str, Any]:
     result["device_label"] = MODEL_STATE.device_label
     result["backend"] = MODEL_STATE.backend
     return result
+
+
+@app.post("/api/inference")
+async def hf_compatible_inference(request: Request) -> list[dict[str, str]]:
+    """HF Inference API compatible endpoint for remote Colab/Tunnel bridging."""
+    body = await request.json()
+    prompt = str(body.get("inputs") or "").strip()
+    if not prompt:
+        raise HTTPException(status_code=400, detail="'inputs' alanı boş olamaz.")
+
+    params = body.get("parameters") or {}
+    max_new_tokens = int(params.get("max_new_tokens", 192))
+    temperature = float(params.get("temperature", 0.1)) if params.get("do_sample", True) else 0.0
+    top_p = float(params.get("top_p", 0.9))
+
+    if not MODEL_STATE.is_ready or MODEL_STATE.model is None or MODEL_STATE.tokenizer is None:
+        raise HTTPException(status_code=503, detail="Bu sunucuda yerel GPU modeli yüklü değil.")
+
+    generated = _run_live_generation(
+        prompt=prompt,
+        max_new_tokens=max_new_tokens,
+        temperature=temperature,
+        top_p=top_p,
+    )
+    return [{"generated_text": generated}]
 
 
 @app.get("/api/benchmark/sample")
@@ -986,7 +1020,7 @@ async def run_benchmark(request: Request, file: UploadFile | None = File(default
         )
 
     cloud_token, endpoint_url = get_cloud_config(override_token, override_url)
-    is_cloud = bool(cloud_token)
+    is_cloud = bool(cloud_token) or _is_custom_endpoint(endpoint_url)
     is_local_live = bool(
         not is_cloud and MODEL_STATE.is_ready and MODEL_STATE.model is not None and MODEL_STATE.tokenizer is not None
     )

@@ -96,9 +96,9 @@
   }
 
   function refreshRuntimePill() {
-    const { token } = getStoredCloudConfig();
-    if (token) {
-      runtimePillText.textContent = "HF Bulut API • Aktif";
+    const { token, endpointUrl } = getStoredCloudConfig();
+    if (token || endpointUrl) {
+      runtimePillText.textContent = endpointUrl && !token ? "Bulut Endpoint • Aktif" : "HF Bulut API • Aktif";
       runtimePill.classList.remove("status-pill--demo");
       runtimePill.classList.add("status-pill--live");
       return;
@@ -549,9 +549,19 @@
   saveApiBtn.addEventListener("click", async () => {
     const token = hfTokenInput.value.trim();
     const endpointUrl = hfEndpointInput.value.trim();
-    if (!token) {
-      apiModalMsg.textContent = "Lütfen geçerli bir HF_TOKEN girin.";
+    if (!token && !endpointUrl) {
+      apiModalMsg.textContent = "Lütfen bir HF_TOKEN veya özel Endpoint URL girin.";
       apiModalMsg.classList.remove("hidden");
+      return;
+    }
+
+    if (!token && endpointUrl) {
+      sessionStorage.removeItem("bilge_hf_token");
+      sessionStorage.setItem("bilge_hf_endpoint_url", endpointUrl);
+      refreshRuntimePill();
+      apiModalMsg.textContent = "Özel Bulut Endpoint URL kaydedildi. Canlı mod aktif.";
+      apiModalMsg.classList.remove("hidden");
+      setTimeout(closeApiModal, 800);
       return;
     }
 
